@@ -1,0 +1,51 @@
+"""Screenshot the remote page in fixed states with a fake server: python3 ui_shots.py OUTDIR. Never touches the TV."""
+import ast, json, os, subprocess, sys, tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+src = open(os.path.join(ROOT, "server.py")).read()
+PAGE = next(ast.literal_eval(n.value) for n in ast.parse(src).body
+            if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "PAGE")
+ON = {"ok": True, "power": "on", "waking": False, "guard": True, "sleep_left": 0, "ad_left": 0, "app": "YouTube",
+      "app_key": "youtube", "running": ["YouTube", "Netflix"], "sleep_tv": True, "volume": 24, "muted": False,
+      "cap_now": 30, "preset": "movie", "sleep_set": 60, "ad_set": 0, "mac": True}
+FILM = {"id": "abc", "name": "Paper.Tiger.2026.1080p.WEB-DL.DDP5.1.H264-GRP",
+        "subs": [{"id": "e3", "label": "eng English SDH"}], "resume": 1410}
+LIST = {"ok": True, "videos": [FILM]}
+IDLE = {"ok": True, "playing": False}
+STATES = {
+    "tv_off": ({**ON, "ok": False, "power": "standby", "app": None, "app_key": None, "running": [], "preset": None, "sleep_set": 0}, LIST, IDLE, ""),
+    "tv_on": (ON, LIST, IDLE, ""),
+    "movie": ({**ON, "app": None, "app_key": None, "running": [], "sleep_tv": False, "sleep_left": 3300},
+              LIST, {"ok": True, "playing": True, "id": "abc", "name": FILM["name"], "state": "PLAYING", "pos": 1410, "dur": 6840, "sub": "e3"}, ""),
+    "mac_off": ({**ON, "mac": False}, {"ok": False, "msg": "the Mac is not sharing movies"}, IDLE, ""),
+    "preset_running": (ON, LIST, IDLE, "document.querySelector('[data-p=\"/preset/night\"]').click()"),
+    "error": (ON, LIST, IDLE, "document.querySelector('[data-p=\"/preset/sports\"]').click()"),
+}
+STUB = """<script>
+const S=%s,L=%s,M=%s,NAME=%s;
+window.EventSource=undefined;window.confirm=()=>true;
+const DRY={movie:['sound adaptive','picture movie','volume 25','mute off','open Netflix'],night:['sound standard','picture movie','volume 8','mute off'],
+ sports:['sound amplify','picture standard','volume 25','mute off'],goodnight:['volume 10','power off'],reset:['sound amplify','picture natural']};
+window.fetch=(u,o)=>{let j={ok:true,msg:'ok'};
+ if(u==='/state')j=S;else if(u==='/movies')j=L;else if(u==='/movie/status')j=M;
+ else if(u==='/config')j={ok:true,cap:100,night_cap:30,night_from:'22:00',night_to:'07:00',app_volume:{},schedules:[],cap_now:S.cap_now};
+ else if(u.includes('dry=1'))j={ok:true,msg:DRY[u.split('/')[2].split('?')[0]]};
+ else if(u.startsWith('/preset/')){if(NAME==='preset_running')return new Promise(()=>{});if(NAME==='error')j={ok:false,msg:'TV unreachable: picture was not set'}}
+ return Promise.resolve({json:()=>Promise.resolve(j)})};
+</script>"""
+
+if __name__ == "__main__":
+    out = os.path.abspath(sys.argv[1])
+    os.makedirs(out, exist_ok=True)
+    work = tempfile.mkdtemp()
+    binary = os.path.join(work, "webshot")
+    subprocess.run(["swiftc", "-O", "-o", binary, os.path.join(ROOT, "tools", "webshot.swift")], check=True)
+    for name, (state, movies, status, script) in STATES.items():
+        stub = STUB % tuple(json.dumps(x) for x in (state, movies, status, name))
+        html = PAGE.replace("<style>", stub + "<style>", 1)
+        if script:
+            html = html.replace("</script></html>", "\nsetTimeout(()=>{%s},600);</script></html>" % script)
+        page = os.path.join(work, name + ".html")
+        open(page, "w").write(html)
+        subprocess.run([binary, page, os.path.join(out, name + ".png")], check=True)
+        print(name)

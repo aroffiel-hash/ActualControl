@@ -5,6 +5,8 @@ Open: http://<this-mac-ip>:8765  (phone on the same Wi-Fi works)
 Hotkey-friendly:  curl -X POST http://127.0.0.1:8765/key/KEY_VOLDOWN
 """
 import base64
+import struct
+import zlib
 import collections
 import hashlib
 import ipaddress
@@ -755,6 +757,9 @@ def tv_sleep(minutes):
 
 
 def sleep_request(minutes):
+    if minutes == 0 and _left("sleep"):
+        ok, msg = set_sleep(0)     # the two timers never run together, so there is no TV timer to clear
+        return ok, f"Server timer: {msg}"
     if minutes in TV_SLEEP and power_state() == "on" and not movie_ctl.CUR["id"] and front_app():
         set_sleep(0)   # never leave both timers running
         return exclusive(tv_sleep, minutes)
@@ -846,6 +851,7 @@ def set_sleep(minutes):
     gen = t["gen"]
     if minutes <= 0:
         t["end"] = 0.0
+        LAST["sleep_until"] = 0.0
         return True, "sleep timer cancelled"
     t["end"] = time.time() + minutes * 60
 
@@ -895,151 +901,199 @@ def set_adbreak(seconds):
     return True, f"muted for {seconds}s"
 
 
+# ---------- What the page shows as selected: the last preset and the timers this server set ----------
+LAST = {"preset": None, "sleep": 0, "sleep_until": 0.0, "ad": 0}
+
+
+def touch_icon(size=180):
+    """The home-screen icon, drawn here so there is no binary file to ship: a screen on a stand."""
+    def pixel(x, y):
+        if 30 <= x < 150 and 48 <= y < 118:
+            return (11, 13, 18) if 37 <= x < 143 and 55 <= y < 111 else (238, 241, 247)
+        if (84 <= x < 96 and 118 <= y < 132) or (62 <= x < 118 and 132 <= y < 140):
+            return (238, 241, 247)
+        return (52, 97, 214)
+    raw = b"".join(b"\x00" + bytes(c for x in range(size) for c in pixel(x, y)) for y in range(size))
+    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+ICON = touch_icon()
+
+
 # ---------- The page ----------
 
 PAGE = """<!doctype html><html lang=en><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name=apple-mobile-web-app-capable content=yes>
+<meta name=apple-mobile-web-app-status-bar-style content=black-translucent>
 <meta name=theme-color content="#0b0d12">
+<link rel=apple-touch-icon sizes=180x180 href=/apple-touch-icon.png>
 <link rel=manifest href=/manifest.json>
 <title>TV Remote</title>
 <style>
-:root{--bg:#0b0d12;--card:#151922;--card2:#1c2230;--txt:#eef1f7;--dim:#8a93a6;--acc:#5b8cff;--red:#e5484d;--ok:#3ecf8e}
+:root{--bg:#0b0d12;--card:#151922;--card2:#1c2230;--txt:#eef1f7;--dim:#9aa4b8;--blue:#3461d6;--acc:#2b3f70;--red:#ff8a8f;--redbg:#3a1a1e;--ok:#3ecf8e}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-body{margin:0;background:radial-gradient(1200px 600px at 50% -10%,#1a2340 0,var(--bg) 60%) fixed;color:var(--txt);
- font:16px/1.3 system-ui,-apple-system,sans-serif;padding:max(14px,env(safe-area-inset-top)) 14px max(24px,env(safe-area-inset-bottom));
- max-width:440px;margin:auto;user-select:none;-webkit-user-select:none}
-.card{background:var(--card);border:1px solid #ffffff10;border-radius:20px;padding:14px;margin:12px 0;box-shadow:0 8px 24px #0006}
+[hidden]{display:none!important}
+html{font:-apple-system-body}
+body{margin:0 auto;background:radial-gradient(1200px 600px at 50% -10%,#1a2340 0,var(--bg) 60%) fixed;color:var(--txt);
+ font-family:-apple-system,system-ui,sans-serif;font-size:max(16px,1rem);line-height:1.3;
+ padding:max(12px,env(safe-area-inset-top)) 12px calc(190px + env(safe-area-inset-bottom));max-width:440px;user-select:none;-webkit-user-select:none}
+.card{background:var(--card);border:1px solid #ffffff14;border-radius:20px;padding:12px;margin:10px 0;box-shadow:0 8px 24px #0006}
 .pill{display:flex;align-items:center;gap:10px;font-weight:600}
-.dot{width:10px;height:10px;border-radius:50%;background:var(--dim);box-shadow:0 0 0 4px #ffffff0d}
-.dot.on{background:var(--ok);box-shadow:0 0 0 4px #3ecf8e22}.dot.standby{background:#f5a524}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--dim);box-shadow:0 0 0 4px #ffffff0d;flex:none}
+.dot.on{background:var(--ok);box-shadow:0 0 0 4px #3ecf8e22}.dot.standby{background:#f5a524}.dot.bad{background:#e5484d}
 .sub{color:var(--dim);font-size:13px;margin-top:4px}
-button{font:inherit;color:var(--txt);border:0;border-radius:14px;background:var(--card2);padding:14px 0;touch-action:manipulation;
- transition:transform .06s,background .15s}
-button:active{transform:scale(.95);background:var(--acc)}
-.row{display:grid;gap:8px;margin-top:10px}.c2{grid-template-columns:repeat(2,1fr)}.c3{grid-template-columns:repeat(3,1fr)}
-.c4{grid-template-columns:repeat(4,1fr)}
-.vol{display:grid;grid-template-columns:56px 1fr 56px;gap:10px;align-items:center;margin-top:10px}
-.vol button{font-size:26px;padding:10px 0}
+button{font:inherit;color:var(--txt);border:0;border-radius:14px;background:var(--card2);padding:14px 0;touch-action:manipulation;transition:transform .06s,background .15s}
+button:active{transform:scale(.95);background:var(--blue)}
+.blue{background:var(--blue);font-weight:600}
+.off{background:var(--redbg);color:var(--red);font-weight:600}
+.row{display:grid;gap:8px;margin-top:8px}.c2{grid-template-columns:repeat(2,1fr)}.c3{grid-template-columns:repeat(3,1fr)}
+.c4{grid-template-columns:repeat(4,1fr)}.c5{grid-template-columns:repeat(5,1fr)}.c5 button{font-size:12px;padding:12px 2px}
 select{width:100%;font:inherit;color:var(--txt);background:var(--card2);border:0;border-radius:14px;padding:12px;min-width:0}
-input[type=range]{width:100%;height:34px;accent-color:var(--acc)}
-.big{font-size:34px;font-weight:700;text-align:center;letter-spacing:-1px}
+input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
+.top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.top>div:first-child{min-width:0;flex:1}
+.top button{padding:10px 16px;flex:none}
+#offbox .big1{width:100%;padding:22px 0;font-size:22px;margin-top:12px}
+#offbox .small1{width:100%;margin-top:8px}
+.hero{display:flex;align-items:baseline;justify-content:center;gap:10px;margin-top:6px}
+#volnum{font-size:56px;line-height:1;font-weight:700;letter-spacing:-1px;touch-action:none;cursor:ns-resize;padding:0 12px}
+.hero small{color:var(--dim);font-size:13px}
+.num,#volnum,#mvtime,#sl,#ad{font-variant-numeric:tabular-nums}
 .sw{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;background:var(--card2);border-radius:14px;margin-top:10px}
 .sw input{appearance:none;-webkit-appearance:none;width:52px;height:30px;border-radius:15px;background:#3a4256;position:relative;flex:none;transition:.15s}
 .sw input:after{content:'';position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:.15s}
-.sw input:checked{background:var(--acc)}.sw input:checked:after{left:25px}
-.dpad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:250px;margin:6px auto}
-.dpad button{aspect-ratio:1;border-radius:50%;font-size:22px;padding:0}.dpad .ok{background:var(--acc);font-weight:700;font-size:18px}
-.dpad span{display:block}
-.pw{background:#3a1a1e;color:#ff8a8f}.acc{background:#1d2a4d}
-.c5{grid-template-columns:repeat(5,1fr)}.c5 button{font-size:12px;padding:12px 2px}
-.lbl{font-size:12px;color:var(--dim);margin:12px 2px 4px;letter-spacing:.4px;text-transform:uppercase}
-.app{padding:16px 0;font-weight:600;border:2px solid transparent}
+.sw input:checked{background:var(--blue)}.sw input:checked:after{left:25px}
+.sec{font-size:13px;color:#b4bdcf;letter-spacing:.2px;text-transform:uppercase;margin:10px 4px 0}
+.apps button{position:relative;padding:18px 0;font-weight:700;font-size:14px;border:2px solid transparent}
 .app[data-a=netflix]{background:#3a0f12}.app[data-a=youtube]{background:#3a1414}
 .app[data-a=prime]{background:#0d2b3a}.app[data-a=disney]{background:#14224a}
 .app.now{border-color:var(--ok);box-shadow:0 0 16px #3ecf8e44}
-details summary{cursor:pointer;color:var(--dim);padding:6px 2px}
-#toast{position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translate(-50%,40px);opacity:0;
- background:#000c;border:1px solid #ffffff22;padding:10px 16px;border-radius:12px;transition:.2s;pointer-events:none;max-width:90vw}
-#toast.show{opacity:1;transform:translate(-50%,0)}#toast.err{border-color:var(--red);color:#ffb3b6}
-.top{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.top>div:first-child{min-width:0;flex:1}.top .sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.top .pw{padding:9px 14px;border-radius:12px;font-weight:600}
-.hero{display:flex;align-items:baseline;justify-content:center;gap:8px;margin-top:6px}
-.hero .big{font-size:56px;line-height:1}.hero small{color:var(--dim);font-size:13px}
-.apps button{padding:18px 0;font-weight:700;font-size:14px}
-.sec{font-size:12px;color:var(--dim);letter-spacing:.5px;text-transform:uppercase;margin:16px 4px 6px}
-.card.flat{margin:6px 0}
-.pre button{padding:16px 0;font-weight:600}.pre .gn{background:#2a1f3d}.pre button{white-space:nowrap;font-size:15px}.pre .dim{background:var(--card2);color:var(--dim)}
-.card details{margin:0}.card summary{list-style:none;display:flex;justify-content:space-between;align-items:center;
- font-weight:600;color:var(--txt);padding:2px}
+.app.bg:after{content:'';position:absolute;top:6px;right:6px;width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.pre button{padding:11px 2px;font-weight:600;border:2px solid transparent;min-width:0}
+.pre button small{display:block;font-weight:400;font-size:11px;color:var(--dim);margin-top:4px;line-height:1.25}
+.pre button.on,.timers button.on{border-color:var(--ok);box-shadow:0 0 12px #3ecf8e44}
+.pre button.off small{color:#c9787d}
+.chip{display:none;font-size:11px;color:var(--ok);font-weight:600}.pre button.on .chip{display:block}
+.seg{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;background:#0f121a;border-radius:14px;padding:4px}
+.seg button{border-radius:11px;border:2px solid transparent;padding:10px 0}
+.seg button small{display:block;font-size:11px;color:var(--dim)}
+.tl{display:flex;justify-content:space-between;font-size:13px;color:var(--dim);margin:2px 2px 6px}.tl+.seg{margin-bottom:8px}
+.line{display:flex;gap:8px;align-items:center;margin-top:10px}.line:first-child{margin-top:0}.line span{flex:1}
+.line input,.line select{font:inherit;color:var(--txt);background:var(--card2);border:0;border-radius:12px;padding:10px;min-width:0;user-select:text;-webkit-user-select:text}
+.line input[type=url],.line input[type=text]{flex:1}.line input[type=number]{width:80px}.line button{padding:10px 14px;flex:none}
+.title{font-size:16px;font-weight:600}
+.card details{margin:0}.card summary{list-style:none;display:flex;justify-content:space-between;align-items:center;font-weight:600;padding:2px}
 .card summary::-webkit-details-marker{display:none}
 .card summary:after{content:"\\25BE";color:var(--dim)}.card details[open] summary:after{content:"\\25B4"}
 .card details>*:not(summary){margin-top:10px}
+#pad{height:170px;border-radius:16px;background:var(--card2);border:1px dashed #ffffff22;touch-action:none;display:flex;align-items:center;justify-content:center;
+ color:var(--dim);font-size:12px;text-align:center;padding:10px}
+.dpad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:250px;margin:6px auto}
+.dpad button{aspect-ratio:1;border-radius:50%;font-size:22px;padding:0}.dpad span{display:block}
+#bar{position:fixed;left:0;right:0;bottom:0;background:#10131bf2;border-top:1px solid #ffffff14;padding:8px 12px max(8px,env(safe-area-inset-bottom))}
+#bar>*{max-width:416px;margin-left:auto;margin-right:auto}
+#bar .row{margin-top:0;margin-bottom:6px}#bar button{padding:13px 0;font-weight:600}
+#health{display:flex;align-items:center;gap:10px;font-size:11px;color:var(--dim)}
+#health .dot{width:7px;height:7px;box-shadow:none;margin-right:4px}
+#last{margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#toast{position:fixed;left:50%;bottom:calc(178px + env(safe-area-inset-bottom));transform:translate(-50%,40px);opacity:0;width:max-content;max-width:90vw;
+ background:#000e;border:1px solid #ffffff22;padding:10px 16px;border-radius:12px;transition:.2s;pointer-events:none}
+#toast.show{opacity:1;transform:translate(-50%,0)}#toast.err{border-color:#e5484d;color:#ffb3b6;pointer-events:auto}
+#toast.err:after{content:' Tap to dismiss.';color:var(--dim);font-size:12px}
 </style>
+
 <div class=card>
  <div class=top>
   <div><div class=pill><span id=dot class=dot></span><span id=pwr>connecting...</span></div>
-   <div class=sub id=now>&nbsp;</div></div>
-  <button class=pw data-k=KEY_POWER>&#9211; Power</button>
+   <div class=sub id=now></div></div>
+  <button class=off id=poff data-p="/power/off" hidden>&#9211; Power off</button>
  </div>
- <div class=hero><span class=big id=volnum>--</span><small>volume</small></div>
- <div class=vol>
-  <button data-k=KEY_VOLDOWN data-r=1>&minus;</button>
-  <input type=range id=vol min=0 max=100 value=0>
-  <button data-k=KEY_VOLUP data-r=1>+</button>
+ <div id=offbox hidden>
+  <button class="big1 blue" data-p="/power/on">&#9728; Turn on</button>
+  <button class=small1 data-p="/power/on?mute=1">On + mute</button>
+  <div class=sub id=willopen></div>
  </div>
- <label class=sw><span>Muted</span><input type=checkbox id=mu></label>
- <div class="row c2"><button data-p="/power/on">&#9728; Wake</button><button data-p="/power/on?mute=1">&#9728; Wake + mute</button></div>
+ <div id=onbox>
+  <div class=hero><span id=volnum>--</span><small id=volcap>volume</small></div>
+  <input type=range id=vol min=0 max=100 value=0 aria-label=Volume>
+  <label class=sw><span>Muted</span><input type=checkbox id=mu></label>
+ </div>
 </div>
 
 <div class=sec>Apps</div>
-<div class="row c4 apps" style="margin:0">
+<div class="row c4 apps">
  <button class=app data-a=youtube>YouTube</button><button class=app data-a=netflix>Netflix</button>
  <button class=app data-a=prime>Prime</button><button class=app data-a=disney>Disney+</button>
 </div>
 
-<div class=sec>Send to TV</div>
-<div class="card flat">
- <div class=line><input type=url id=yt placeholder="Paste a YouTube link"><button id=ytgo>Play</button></div>
- <div class=line><input type=text id=tx placeholder="Type into a TV search box"><button id=txgo>Send</button></div>
+<div class="card pre">
+ <div class="row c3" style="margin-top:0">
+  <button data-p="/preset/movie" data-n=movie>&#127916; Movie<small></small><span class=chip>Active</span></button>
+  <button data-p="/preset/night" data-n=night>&#127769; Night<small></small><span class=chip>Active</span></button>
+  <button data-p="/preset/sports" data-n=sports>&#9917; Sports<small></small><span class=chip>Active</span></button>
+ </div>
+ <div class="row c2">
+  <button class=off data-p="/preset/goodnight" data-n=goodnight>&#128164; Goodnight<small></small></button>
+  <button data-p="/preset/reset" data-n=reset>&#8635; Reset modes<small></small><span class=chip>Active</span></button>
+ </div>
 </div>
 
 <div class=sec>Movies on the Mac</div>
 <div class=card id=mv>
- <div class=line><select id=mvf></select></div>
- <div class=line><select id=mvs aria-label=Subtitles></select></div>
- <div class="row c2"><button id=mvplay class=acc>&#9654; Play</button><button id=mvzero>From start</button></div>
  <div id=mvnow hidden>
-  <div class=sub id=mvt></div>
+  <div class=title id=mvt style="margin-top:10px"></div>
+  <div class=sub id=mvtime></div>
   <input type=range id=mvpos min=0 max=100 value=0 aria-label="Position in the movie">
-  <div class="row c4" style="margin-top:4px"><button id=mvb>&#8722;30s</button><button id=mvpp>Pause</button><button id=mvfw>+30s</button><button id=mvx>Stop</button></div>
+ </div>
+ <div id=mvpick>
+  <div id=mvhead><select id=mvf aria-label=Movie></select>
+  <div class=title id=mvtitle style="margin-top:8px"></div>
+  <div class=sub id=mvinfo></div></div>
+  <div class=line><select id=mvs aria-label=Subtitles></select></div>
+  <div class="row c2" id=mvstart><button id=mvplay class=blue>&#9654; Play</button><button id=mvzero>From start</button></div>
  </div>
  <div class=sub id=mvmsg></div>
 </div>
 
-<div class=sec>Presets</div>
-<div class="row c3 pre" style="margin:0">
- <button class=acc data-p="/preset/movie">&#127916; Movie</button>
- <button class=acc data-p="/preset/night">&#127769; Night</button>
- <button class=acc data-p="/preset/sports">&#9917; Sports</button>
-</div>
-<div class="row c2 pre" style="margin-top:8px">
- <button class=gn data-p="/preset/goodnight">&#128164; Goodnight</button>
- <button class=dim data-p="/preset/reset">&#8635; Reset modes</button>
+<div class="card timers">
+ <div class=tl><span>Sleep</span><span id=sl></span></div>
+ <div class=seg>
+  <button data-p="/sleep/30" data-s=30>30m<small></small></button><button data-p="/sleep/60" data-s=60>60m<small></small></button>
+  <button data-p="/sleep/90" data-s=90>90m<small></small></button><button data-p="/sleep/0">Off<small>&nbsp;</small></button>
+ </div>
+ <div class=tl><span>Mute for ads</span><span id=ad></span></div>
+ <div class=seg>
+  <button data-p="/adbreak/30" data-d=30>30s</button><button data-p="/adbreak/60" data-d=60>60s</button>
+  <button data-p="/adbreak/120" data-d=120>2m</button><button data-p="/adbreak/0">End</button>
+ </div>
 </div>
 
-<div class=sec>Timers</div>
-<div class="card flat">
- <div class=lbl style="margin-top:0">Sleep timer <span id=sl></span></div>
- <div class="row c4" style="margin:0">
-  <button data-p="/sleep/30" data-s=30>30m<br><small>server</small></button><button data-p="/sleep/60" data-s=60>60m<br><small>server</small></button>
-  <button data-p="/sleep/90">90m<br><small>server</small></button><button data-p="/sleep/0">Off</button>
- </div>
- <div class=lbl>Mute for ads <span id=ad></span></div>
- <div class="row c4" style="margin:0">
-  <button data-p="/adbreak/30">30s</button><button data-p="/adbreak/60">60s</button>
-  <button data-p="/adbreak/120">2m</button><button data-p="/adbreak/0">End</button>
- </div>
+<div class=sec>Send to TV</div>
+<div class=card>
+ <div class=line><input type=url id=yt placeholder="YouTube link"><button id=ytpaste>Paste &amp; play</button><button id=ytgo>Play</button></div>
+ <div class=line><input type=text id=tx placeholder="Type into a TV search box"><button id=txgo>Send</button></div>
 </div>
 
 <div class=sec>More</div>
-<div class="card flat"><details id=d_modes><summary>Picture mode</summary>
- <div class=lbl style="margin-top:0">Picture</div>
- <div class="row c5" style="margin:0">
+<div class=card><details id=d_modes><summary>Picture mode</summary>
+ <div class="row c5">
   <button data-p="/picture/dynamic">Dynamic</button><button data-p="/picture/standard">Standard</button>
   <button data-p="/picture/natural">Natural</button><button data-p="/picture/movie">Movie</button>
   <button data-p="/picture/filmmaker">Filmmaker</button>
  </div>
 </details></div>
-<div class="card flat"><details id=d_remote><summary>Remote</summary>
+<div class=card><details id=d_remote><summary>Remote</summary>
+ <div id=pad>Swipe: arrows (hold to repeat) &middot; Tap: OK<br>Two fingers: Back &middot; Long press: Home</div>
  <div class=dpad>
   <span></span><button data-k=KEY_UP data-r=1>&#9650;</button><span></span>
-  <button data-k=KEY_LEFT data-r=1>&#9664;</button><button class=ok data-k=KEY_ENTER>OK</button>
+  <button data-k=KEY_LEFT data-r=1>&#9664;</button><button class=blue data-k=KEY_ENTER>OK</button>
   <button data-k=KEY_RIGHT data-r=1>&#9654;</button>
   <span></span><button data-k=KEY_DOWN data-r=1>&#9660;</button><span></span>
  </div>
- <div class="row c3" style="margin-top:10px">
+ <div class="row c3">
   <button data-k=KEY_RETURN>Back</button><button data-k=KEY_HOME>Home</button><button data-k=KEY_MENU>Menu</button>
   <button data-k=KEY_SOURCE>Source</button><button data-k=KEY_INFO>Info</button><button data-k=KEY_MUTE>Mute</button>
  </div>
@@ -1048,50 +1102,62 @@ details summary{cursor:pointer;color:var(--dim);padding:6px 2px}
   <button data-k=KEY_PAUSE>&#9208;</button><button data-k=KEY_FF>&#9193;</button>
  </div>
 </details></div>
-<div class="card flat"><details id=d_lim><summary>Volume limits &amp; schedule</summary>
+<div class=card><details id=d_lim><summary>Volume limits &amp; schedule</summary>
  <div class=line><span>Max volume</span><input type=number id=c_cap min=0 max=100></div>
  <div class=line><span>Night max</span><input type=number id=c_night min=0 max=100></div>
  <div class=line><span>Night from</span><input type=time id=c_from><input type=time id=c_to></div>
- <div class=lbl>Volume when opening an app (empty = leave as is)</div>
+ <div class=sub>Volume when opening an app (empty = leave as is)</div>
  <div class=line><span>YouTube</span><input type=number id=av_youtube min=0 max=100></div>
  <div class=line><span>Netflix</span><input type=number id=av_netflix min=0 max=100></div>
  <div class=line><span>Prime</span><input type=number id=av_prime min=0 max=100></div>
  <div class=line><span>Disney+</span><input type=number id=av_disney min=0 max=100></div>
- <div class="row c2"><button id=c_save class=acc>Save limits</button></div>
- <div class=lbl>Schedule</div>
+ <div class=row><button id=c_save class=blue>Save limits</button></div>
+ <div class=sub>Schedule</div>
  <div id=sch></div>
  <div class=line><input type=time id=s_time><select id=s_act><option value=wake>Turn on</option><option value=off>Turn off</option></select>
   <select id=s_days><option value=all>Daily</option><option value=weekdays>Weekdays</option><option value=weekends>Weekends</option></select><button id=s_add>Add</button></div>
 </details></div>
-<div class="card flat"><details id=d_set><summary>Settings</summary>
- <label class=sw style="margin-top:0"><span>Open YouTube when TV turns on</span><input type=checkbox id=gd></label>
+<div class=card><details id=d_set><summary>Settings</summary>
+ <label class=sw><span>Open YouTube when TV turns on</span><input type=checkbox id=gd></label>
 </details></div>
+
 <div id=toast></div>
-<style>.line{display:flex;gap:8px;align-items:center;margin-top:10px}.line span{flex:1}
-.line input,.line select{font:inherit;color:var(--txt);background:var(--card2);border:0;border-radius:12px;padding:10px;min-width:0;user-select:text;-webkit-user-select:text}
-.line input[type=url],.line input[type=text]{flex:1}.line input[type=number]{width:80px}.line button{padding:10px 14px;flex:none}</style>
+<div id=bar>
+ <div id=keys>
+  <div class="row c3"><button data-k=KEY_VOLDOWN data-r=1>VOL &minus;</button><button data-k=KEY_MUTE>Mute</button><button data-k=KEY_VOLUP data-r=1>VOL +</button></div>
+  <div class="row c3" id=navrow><button data-k=KEY_RETURN>Back</button><button data-k=KEY_ENTER>OK</button><button data-k=KEY_HOME>Home</button></div>
+  <div class="row c4" id=movrow hidden><button id=mvb>&#8722;30s</button><button id=mvpp>Pause</button><button id=mvfw>+30s</button><button id=mvx class=off>Stop</button></div>
+ </div>
+ <div id=health><span><span class=dot id=h_srv></span>Server</span><span><span class=dot id=h_tv></span>TV</span><span><span class=dot id=h_mac></span>Mac</span><span id=last></span></div>
+</div>
+
 <script>
 const $=id=>document.getElementById(id), toast=$('toast');
+const all=(q,f)=>document.querySelectorAll(q).forEach(f);
 let tt=null;
-function say(msg,err,ms){toast.textContent=msg;toast.className='show'+(err?' err':'');clearTimeout(tt);tt=setTimeout(()=>toast.className='',ms||1800)}
+// errors stay on screen until tapped; everything else fades
+function say(msg,err,ms){if(!err&&toast.classList.contains('err'))return;
+  toast.textContent=msg;toast.className='show'+(err?' err':'');clearTimeout(tt);if(!err)tt=setTimeout(()=>toast.className='',ms||1800)}
+toast.onclick=()=>toast.className='';
+const clearWork=()=>{if(!toast.classList.contains('err'))toast.className=''};
+function did(url,ms,ok){$('last').textContent=(ok?'':'failed: ')+url.slice(1).split('?')[0]+' '+ms+' ms'}
 let busy=false;
 const SLOW=/^[/](preset|picture|sound|sleep)[/]/;
 async function send(url,quiet){
-  const slow=SLOW.test(url);
-  if(slow){if(busy){say('Still working on the last one',true);return}busy=true;say('Working... (up to ~30s, TV leaves the app)',false,40000)}
+  const slow=SLOW.test(url), housekeeping=/^[/](hold|release)[/]/.test(url), t0=Date.now();
+  if(slow){if(busy){say('Still working on the last one');return}busy=true;say('Working... (up to ~30s, TV leaves the app)',false,40000)}
   try{const r=await fetch(url,{method:'POST'});const j=await r.json();
-      if(!j.ok)say(j.msg||'error',true);else if(slow)say(typeof j.msg==='string'&&j.msg!=='ok'?j.msg:'Done',false,4000);else if(!quiet)say(typeof j.msg==='string'?j.msg:'done');
-      return j;}catch(e){say('server offline',true)}
+      if(!housekeeping)did(url,Date.now()-t0,j.ok);
+      if(!j.ok)say(j.msg||'error',true);else if(slow)say(typeof j.msg==='string'&&j.msg!=='ok'?j.msg:'Done',false,4000);else if(!quiet){clearWork();say(typeof j.msg==='string'?j.msg:'done')}
+      return j;}catch(e){say('Server offline',true);offline()}
   finally{if(slow)busy=false}
 }
-document.querySelectorAll('button[data-p],button[data-k],button[data-a]').forEach(b=>{
-  let url=b.dataset.p||(b.dataset.k?'/key/'+b.dataset.k:'/app/'+b.dataset.a);
-  const instant=b.dataset.r||(b.dataset.k&&b.dataset.k!=='KEY_POWER');
-  if(!instant){  // presets, apps, power, wake...: act on tap release, never on the start of a scroll
-    const risky=b.dataset.k==='KEY_POWER'||url==='/preset/goodnight';
+all('button[data-p],button[data-k],button[data-a]',b=>{
+  const url=b.dataset.p||(b.dataset.k?'/key/'+b.dataset.k:'/app/'+b.dataset.a);
+  if(!b.dataset.k){  // presets, apps, power...: act on tap release, never on the start of a scroll
     b.addEventListener('click',e=>{e.preventDefault();
-      if(risky&&!confirm(url==='/preset/goodnight'?'Lower volume and turn the TV off?':'Turn the TV off/on?'))return;
-      if(b.dataset.k==='KEY_POWER')url=tvPower==='on'?'/power/off':'/power/on';
+      if(url==='/power/off'&&!confirm('Turn the TV off?'))return;
+      if(url==='/preset/goodnight'&&!confirm('Lower volume and turn the TV off?'))return;
       navigator.vibrate&&navigator.vibrate(12);send(url,false)});
     return;
   }
@@ -1100,46 +1166,91 @@ document.querySelectorAll('button[data-p],button[data-k],button[data-a]').forEac
   b.addEventListener('pointerdown',e=>{
     e.preventDefault();navigator.vibrate&&navigator.vibrate(12);
     if(!b.dataset.r){send(url,true);return}
-    stop();hid=Math.random().toString(36).slice(2,10);   // the server repeats until released or unrefreshed
+    stop();hid=rid();   // the server repeats until released or unrefreshed
     const beat=()=>send('/hold/'+b.dataset.k+'/'+hid,true);
     beat();iv=setInterval(beat,800);
   });
   ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,stop));
 });
-const mu=$('mu'),gd=$('gd'),vol=$('vol');let dragging=false,tvPower='';
+const rid=()=>Math.random().toString(36).slice(2,10);
+
+// trackpad: swipe = arrow (repeats while the finger stays), tap = OK, two fingers = Back, long press = Home
+(()=>{
+  const pad=$('pad'),pts=new Map();let x=0,y=0,fingers=0,done=false,lt=null,iv=null,hid='';
+  const end=()=>{clearTimeout(lt);if(iv){clearInterval(iv);iv=null;send('/release/'+hid,true)}};
+  pad.addEventListener('pointerdown',e=>{e.preventDefault();pad.setPointerCapture&&pad.setPointerCapture(e.pointerId);
+    pts.set(e.pointerId,1);fingers=Math.max(fingers,pts.size);
+    if(pts.size===1){x=e.clientX;y=e.clientY;done=false;fingers=1;
+      lt=setTimeout(()=>{if(!done&&fingers===1){done=true;navigator.vibrate&&navigator.vibrate(30);send('/key/KEY_HOME',true)}},600)}
+    else clearTimeout(lt)});
+  pad.addEventListener('pointermove',e=>{if(done||fingers>1||!pts.has(e.pointerId))return;
+    const dx=e.clientX-x,dy=e.clientY-y;if(Math.hypot(dx,dy)<30)return;
+    done=true;clearTimeout(lt);
+    const k=Math.abs(dx)>Math.abs(dy)?(dx>0?'KEY_RIGHT':'KEY_LEFT'):(dy>0?'KEY_DOWN':'KEY_UP');
+    hid=rid();const beat=()=>send('/hold/'+k+'/'+hid,true);beat();iv=setInterval(beat,800)});
+  const up=e=>{if(!pts.delete(e.pointerId)||pts.size)return;
+    end();if(!done&&e.type==='pointerup'){done=true;send('/key/'+(fingers>1?'KEY_RETURN':'KEY_ENTER'),true)}};
+  pad.addEventListener('pointerup',up);pad.addEventListener('pointercancel',up);
+})();
+
+const mu=$('mu'),gd=$('gd'),vol=$('vol');let dragging=false,tvPower='',playing=false;
+const clockOf=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
 async function poll(){
   try{show(await (await fetch('/state')).json())}catch(e){offline()}
 }
-const offline=()=>{$('pwr').textContent='server offline';$('dot').className='dot'};
+const offline=()=>{$('pwr').textContent='Server offline';$('dot').className='dot';$('h_srv').className='dot bad';$('h_tv').className='dot';$('h_mac').className='dot'};
 function show(j){
-    $('dot').className='dot '+(j.power||'');tvPower=j.power;
-    $('pwr').textContent=j.waking?'Waking...':'TV '+j.power;
-    $('now').innerHTML=j.power==='on'?(j.app?'Now on: <b>'+j.app+'</b>':'No streaming app in front')+
-      (j.running&&j.running.length?' &middot; open in background: '+j.running.join(', '):''):'&nbsp;';
-    document.querySelectorAll('.app').forEach(a=>a.classList.toggle('now',a.dataset.a===j.app_key));
-    if(j.ok){if(!dragging){vol.value=j.volume;$('volnum').textContent=j.volume}mu.checked=j.muted}
-    else if(j.power!=='on'){$('volnum').textContent='--'}
-    if(typeof j.guard==='boolean')gd.checked=j.guard;
-    const f=n=>n>0?'('+Math.floor(n/60)+':'+String(n%60).padStart(2,'0')+' left)':'';
-    $('sl').textContent=f(j.sleep_left||0);document.querySelectorAll('[data-s] small').forEach(e=>e.textContent=j.sleep_tv?'TV timer':'server');$('ad').textContent=f(j.ad_left||0);
+  tvPower=j.power;const on=j.power==='on';
+  $('dot').className='dot '+(j.power||'');
+  $('h_srv').className='dot on';$('h_tv').className='dot '+(on?'on':j.power==='standby'?'standby':'bad');$('h_mac').className='dot '+(j.mac?'on':'bad');
+  $('pwr').textContent=j.waking?'Waking...':on?'TV on':'TV '+(j.power==='standby'?'off':j.power);
+  $('now').textContent=on?(j.app?'Now on: '+j.app:playing?'Now on: movie from the Mac':'Home screen'):'';
+  $('poff').hidden=!on;$('offbox').hidden=on;$('onbox').hidden=!on;$('keys').hidden=!on;
+  $('willopen').textContent=j.guard?'Opens YouTube':'Opens the last screen';
+  all('.app',a=>{const n=a.dataset.a===j.app_key;a.classList.toggle('now',on&&n);
+    a.classList.toggle('bg',on&&!n&&(j.running||[]).some(r=>r.toLowerCase().startsWith(a.dataset.a)))});
+  if(j.ok){if(!dragging){vol.value=j.volume;$('volnum').textContent=j.volume}mu.checked=j.muted}
+  $('volcap').textContent=j.cap_now<100?'· max '+j.cap_now+(j.night?' tonight':''):'volume';
+  if(typeof j.guard==='boolean')gd.checked=j.guard;
+  all('.pre button[data-n]',b=>b.classList.toggle('on',on&&b.dataset.n===j.preset));
+  $('sl').textContent=j.sleep_left?clockOf(j.sleep_left)+' left':j.sleep_set?'TV timer, '+j.sleep_set+' min':'';
+  $('ad').textContent=j.ad_left?clockOf(j.ad_left)+' left':'';
+  all('[data-s]',b=>{b.classList.toggle('on',Number(b.dataset.s)===j.sleep_set);
+    b.querySelector('small').textContent=j.sleep_tv&&b.dataset.s!=='90'?'TV timer':'server'});
+  all('[data-d]',b=>b.classList.toggle('on',!!j.ad_left&&Number(b.dataset.d)===j.ad_set));
 }
-document.querySelectorAll('details[id]').forEach(d=>{d.open=localStorage.getItem(d.id)==='1';d.addEventListener('toggle',()=>localStorage.setItem(d.id,d.open?'1':'0'))});
+all('details[id]',d=>{d.open=localStorage.getItem(d.id)==='1';d.addEventListener('toggle',()=>localStorage.setItem(d.id,d.open?'1':'0'))});
 let live=false;
 if(window.EventSource){const es=new EventSource('/events');
-  es.onmessage=e=>{live=true;show(JSON.parse(e.data))};es.onerror=()=>{live=false}}
+  es.onmessage=e=>{live=true;show(JSON.parse(e.data))};es.onerror=()=>{live=false;offline()}}
 setInterval(()=>{if(!live)poll()},2500);poll();
 gd.onchange=async()=>{await send('/guard/'+(gd.checked?'on':'off'),true);poll()};
 mu.onchange=async()=>{await send('/mute/'+(mu.checked?'on':'off'),true);poll()};
 vol.oninput=()=>{dragging=true;$('volnum').textContent=vol.value};
 vol.onchange=async()=>{await send('/volume/'+vol.value,true);dragging=false;poll()};
+// drag the big number up or down
+(()=>{const n=$('volnum');let y0=null,v0=0;
+  n.addEventListener('pointerdown',e=>{e.preventDefault();y0=e.clientY;v0=Number(vol.value);n.setPointerCapture&&n.setPointerCapture(e.pointerId)});
+  n.addEventListener('pointermove',e=>{if(y0===null)return;const v=Math.max(0,Math.min(100,v0+Math.round((y0-e.clientY)/8)));
+    if(v!==Number(vol.value)){vol.value=v;vol.oninput()}});
+  const up=()=>{if(y0===null)return;y0=null;if(dragging)vol.onchange()};
+  n.addEventListener('pointerup',up);n.addEventListener('pointercancel',up);
+})();
 const km={ArrowUp:'KEY_UP',ArrowDown:'KEY_DOWN',ArrowLeft:'KEY_LEFT',ArrowRight:'KEY_RIGHT',
  Enter:'KEY_ENTER',Escape:'KEY_RETURN','-':'KEY_VOLDOWN','=':'KEY_VOLUP','+':'KEY_VOLUP',m:'KEY_MUTE'};
 addEventListener('keydown',e=>{if(e.target.matches('input,select'))return;const k=km[e.key];if(k){e.preventDefault();send('/key/'+k,true)}});
 async function post(url,body){
-  try{const j=await (await fetch(url,{method:'POST',body})).json();say(j.msg,!j.ok,2500);return j.ok}catch(e){say('server offline',true)}
+  const t0=Date.now();
+  try{const j=await (await fetch(url,{method:'POST',body})).json();did(url,Date.now()-t0,j.ok);
+    if(j.ok)clearWork();say(j.msg,!j.ok,2500);return j.ok}catch(e){say('Server offline',true)}
 }
 const APPK=['youtube','netflix','prime','disney'];let rows=[];
-$('ytgo').onclick=async()=>{if($('yt').value&&await post('/youtube',$('yt').value))$('yt').value=''};
+const playLink=async()=>{if($('yt').value&&await post('/youtube',$('yt').value))$('yt').value=''};
+$('ytgo').onclick=playLink;
+$('ytpaste').onclick=async()=>{  // the clipboard is only readable on a secure page; otherwise paste by hand
+  try{$('yt').value=(await navigator.clipboard.readText()).trim();await playLink()}
+  catch(e){$('yt').focus();say('Paste the link, then Play',false,3000)}};
+if(!(navigator.clipboard&&navigator.clipboard.readText))$('ytpaste').hidden=true;
 $('txgo').onclick=()=>{if($('tx').value)post('/text',$('tx').value)};
 const save=o=>post('/config',JSON.stringify(o)).then(loadCfg);
 function drawSch(){
@@ -1159,41 +1270,71 @@ $('c_save').onclick=()=>{const av={};APPK.forEach(a=>{const v=$('av_'+a).value;i
 $('s_add').onclick=()=>{if(!$('s_time').value){say('Pick a time',true);return}
   save({schedules:rows.concat({time:$('s_time').value,action:$('s_act').value,days:$('s_days').value})})};
 loadCfg();
+
+// preset subtitles come from the server's own dry run, so they cannot drift from what a tap does
+const WORD={'sound adaptive':'Adaptable','sound standard':'Estándar','sound amplify':'Amplificar','picture movie':'Película','picture standard':'Estándar',
+ 'picture natural':'Natural','picture dynamic':'Dinámico','mute on':'muted','mute off':'','power off':'TV off'};
+all('.pre button[data-n]',async b=>{
+  try{const j=await (await fetch(b.dataset.p+'?dry=1',{method:'POST'})).json();
+    b.querySelector('small').textContent=j.msg.map(s=>s.includes('(skipped')?'':s in WORD?WORD[s]:s.replace('volume ','vol ').replace('open ','')).filter(Boolean).join(' · ')}catch(e){}
+});
+
 let mvList=[],mvSt={},mvDrag=false;
 const hms=s=>Math.floor(s/3600)+':'+String(Math.floor(s%3600/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');
+// "Paper.Tiger.2026.1080p.WEB-DL.DDP5.1..." -> title, year, resolution, audio
+function scene(name){
+  const spaced=name.replace(/[._]+/g,' ');
+  const year=(spaced.match(/\\b(19|20)\\d\\d\\b(?!.*\\b(19|20)\\d\\d\\b)/)||[''])[0];
+  const res=(spaced.match(/\\b(2160p|1080p|720p|480p)\\b/i)||[''])[0];
+  const audio=(name.match(/(DDP?\\+?[ .]?\\d\\.\\d|DTS(-HD)?|Atmos|TrueHD|AAC[ .]?\\d\\.\\d|E?AC3|AAC)/i)||[''])[0];
+  let cut=spaced.length;[year,res].forEach(t=>{const i=t?spaced.indexOf(t):-1;if(i>0&&i<cut)cut=i});
+  const title=spaced.slice(0,cut).replace(/[\\s([-]+$/,'').trim()||spaced;
+  return {title:title+(year&&title!==spaced?' ('+year+')':''),res,audio};
+}
 function mvSubs(){
   const v=mvList.find(x=>x.id===$('mvf').value),sel=$('mvs');sel.textContent='';
   if(!v)return;
   [['auto','Subtitles: automatic'],['off','Subtitles: off'],...v.subs.map(x=>[x.id,'Subtitles: '+x.label])]
     .forEach(([val,text])=>sel.add(new Option(text,val)));
-  $('mvplay').textContent=v.resume>30?'\u25B6 Resume '+hms(v.resume):'\u25B6 Play';
+  const s=scene(v.name),en=v.subs.find(x=>/^eng?\\b/i.test(x.label));
+  $('mvtitle').textContent=s.title;
+  $('mvinfo').textContent=[s.res,s.audio,en&&('English'+(/SDH/i.test(en.label)?' SDH':''))].filter(Boolean).join(' · ');
+  $('mvplay').textContent=v.resume>30?'▶ Resume '+hms(v.resume):'▶ Play';
+}
+function mvShare(ok,msg){
+  $('mvpick').hidden=!ok;
+  $('mvmsg').textContent=ok?msg:'Mac not sharing. Start Movie Sharing on it.';
 }
 async function mvLoad(){
   try{const j=await (await fetch('/movies')).json();
-    $('mvmsg').textContent=j.ok?(j.videos.length?'':'No videos in Downloads or Movies'):j.msg;
-    const keep=$('mvf').value,same=JSON.stringify(j.videos||[])===JSON.stringify(mvList);
-    if(same)return;
-    mvList=j.videos||[];$('mvf').textContent='';
-    mvList.forEach(v=>$('mvf').add(new Option(v.name,v.id)));
+    mvShare(j.ok,j.ok&&!j.videos.length?'No videos in Downloads or Movies':'');
+    if(!j.ok){mvList=[];return}
+    const keep=$('mvf').value;
+    if(JSON.stringify(j.videos)===JSON.stringify(mvList))return;
+    mvList=j.videos;$('mvf').textContent='';
+    mvList.forEach(v=>$('mvf').add(new Option(scene(v.name).title,v.id)));
     if(mvList.some(v=>v.id===keep))$('mvf').value=keep;
+    $('mvf').hidden=mvList.length<2;
     mvSubs();
   }catch(e){}
 }
 async function mvPoll(){
-  try{const j=await (await fetch('/movie/status')).json();mvSt=j;
-    $('mvnow').hidden=!j.playing;
-    if(!j.playing)return;
-    $('mvt').textContent=j.name+'  '+hms(j.pos)+' / '+hms(j.dur);
+  try{const j=await (await fetch('/movie/status')).json();mvSt=j;playing=!!j.playing;
+    $('mvnow').hidden=!playing;$('mvhead').hidden=$('mvstart').hidden=playing;$('movrow').hidden=!playing;$('navrow').hidden=playing;
+    if(!playing)return;
+    const left=Math.max(0,j.dur-j.pos),end=new Date(Date.now()+left*1000);
+    $('mvt').textContent=scene(j.name).title;
+    $('mvtime').textContent=hms(j.pos)+' / '+hms(j.dur)+' · '+hms(left)+' left · ends at '+String(end.getHours()).padStart(2,'0')+':'+String(end.getMinutes()).padStart(2,'0');
     if(!mvDrag){$('mvpos').max=j.dur||100;$('mvpos').value=j.pos}
     $('mvpp').textContent=j.state==='PAUSED_PLAYBACK'?'Play':'Pause';
   }catch(e){}
 }
-const mvGo=restart=>{const id=$('mvf').value;if(!id)return;say('starting\u2026',false,8000);
+const mvGo=restart=>{const id=$('mvf').value;if(!id)return;say('starting…',false,8000);
   post('/movie/play',JSON.stringify({id,sub:$('mvs').value,restart})).then(mvPoll)};
 $('mvplay').onclick=()=>mvGo(false);$('mvzero').onclick=()=>mvGo(true);
 $('mvf').onchange=mvSubs;
 $('mvs').onchange=()=>{const v=$('mvs').value;
-  if(mvSt.playing&&mvSt.id===$('mvf').value&&v!=='auto'){say('changing subtitles\u2026',false,8000);post('/movie/sub/'+v).then(mvPoll)}};
+  if(mvSt.playing&&mvSt.id===$('mvf').value&&v!=='auto'){say('changing subtitles…',false,8000);post('/movie/sub/'+v).then(mvPoll)}};
 $('mvb').onclick=()=>post('/movie/skip/-30').then(mvPoll);$('mvfw').onclick=()=>post('/movie/skip/30').then(mvPoll);
 $('mvpp').onclick=()=>post('/movie/'+(mvSt.state==='PAUSED_PLAYBACK'?'resume':'pause')).then(mvPoll);
 $('mvx').onclick=()=>post('/movie/stop').then(()=>{mvPoll();mvLoad()});
@@ -1217,6 +1358,8 @@ def play_movie(req):
 def state_payload():
     power = power_state()
     base = {"power": power, "waking": WAKE["active"], "guard": GUARD["on"], "sleep_left": _left("sleep"), "ad_left": _left("ad")}
+    base.update(cap_now=cap_now(), night=cap_now() < CONFIG["cap"], mac=time.time() - movie_ctl.HOST["seen"] <= 70,
+                preset=LAST["preset"], sleep_set=LAST["sleep"] if time.time() < LAST["sleep_until"] else 0, ad_set=LAST["ad"])
     if power != "on":  # skip UPnP while the TV is off/standby
         return {"ok": False, "msg": "tv not on", **base}
     ok, st = get_state()
@@ -1260,6 +1403,19 @@ def own_address(host):
     except ValueError:
         return False
     return ip.is_private or ip.is_loopback
+
+
+def remember(parts):
+    """After a request succeeded, note which preset or timer the page should show as selected."""
+    if parts[0] == "preset":
+        LAST["preset"] = None if parts[1] == "goodnight" else parts[1]
+    elif parts[0] in ("picture", "sound") or parts == ["power", "off"]:
+        LAST["preset"] = None
+    if parts[0] == "sleep":
+        LAST["sleep"] = int(parts[1])
+        LAST["sleep_until"] = time.time() + int(parts[1]) * 60
+    elif parts[0] == "adbreak":
+        LAST["ad"] = int(parts[1])
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1322,6 +1478,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+        elif path == "/apple-touch-icon.png":
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(ICON)))
+            self.end_headers()
+            self.wfile.write(ICON)
         elif path == "/manifest.json":
             self._json(200, {"name": "TV Remote", "short_name": "TV", "start_url": "/",
                              "display": "standalone", "background_color": "#0b0d12",
@@ -1445,6 +1607,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"ok": False, "msg": "bad request"})
         except Exception as e:
             ok, msg = False, f"{type(e).__name__}: {e}"
+        if ok and "dry=1" not in query:
+            remember(parts)
         self._json(200, {"ok": ok, "msg": msg})
 
     def log_message(self, *a):
