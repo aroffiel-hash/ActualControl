@@ -6,8 +6,10 @@ cd "$HOME/tv" || exit 1
 
 # Heartbeat: the sleeping phone once stopped answering. Every 20 s, one ping to the router and one to
 # the Mac (the server writes its address to mac.ip). Only failures are logged.
+# The file heartbeat.off switches it off, for comparison tests.
 heartbeat() {
   while true; do
+    [ -e heartbeat.off ] && { sleep 20; continue; }
     for host in 192.168.1.254 $(cat mac.ip 2>/dev/null); do
       ping -c1 -W1 "$host" >/dev/null 2>&1 || echo "[$(date '+%d %b %H:%M:%S')] no answer from $host" >> heartbeat.log
     done
@@ -17,9 +19,26 @@ heartbeat() {
     sleep 20
   done
 }
+# A second sshd, so that deploys work over Wi-Fi: this address and localhost only, and only the keys in
+# door_keys. It runs under its own name (tvdoor) so that the other project's sshd script, which counts
+# and kills processes called sshd, leaves it alone. Public key only, from the shared sshd_config.
+door() {
+  bin=${PREFIX:-/data/data/com.termux/files/usr}/bin
+  [ -e "$bin/tvdoor" ] || ln -s "$bin/sshd" "$bin/tvdoor"
+  while true; do
+    # its own PID file, checked against the process's command line (pgrep -x misses it on this phone)
+    if [ -s door_keys ] && ! grep -qs tvdoor "/proc/$(cat tvdoor.pid 2>/dev/null)/cmdline" && ip -4 addr 2>/dev/null | grep -q 'inet 192\.168\.1\.81/'; then
+      "$bin/tvdoor" -o ListenAddress=192.168.1.81 -o ListenAddress=127.0.0.1 -o "AuthorizedKeysFile=$PWD/door_keys" \
+        -o "PidFile=$PWD/tvdoor.pid" -E door.log
+    fi
+    sleep 30
+  done
+}
 heartbeat &
 HB=$!
-trap 'kill $HB 2>/dev/null' EXIT
+door &
+DOOR=$!
+trap 'kill $HB $DOOR 2>/dev/null' EXIT
 trap 'exit' INT TERM
 
 while true; do

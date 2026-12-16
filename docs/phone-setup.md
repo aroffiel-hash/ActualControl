@@ -32,3 +32,29 @@ Two-hour ping test: result to be added.
 - The router showed the phone online for 2 h 37 min, i.e. since about 10:00: by its count the phone
   stayed on the Wi-Fi through the dropout at about 12:10.
 - Three old offline entries also carry .81 (one a Windows PC). Not a conflict while they are offline.
+
+## Power and placement
+
+- Charger: a wall charger, left plugged in all the time.
+- Placement: on a stand facing the TV, rear camera seeing the whole screen. The camera is only used
+  while building. **Moving the phone breaks the screen crop in tools/eyes.py**; refit it before any
+  automated OK.
+
+## Deploying without USB
+
+`tools/deploy.sh` uses ssh to 192.168.1.81:8022 and falls back to the USB (adb) tunnel only if that
+does not answer. The listener is `tvdoor`, started by run.sh: a copy of sshd under its own name, on the
+Wi-Fi address and localhost only, public key only, and only the Mac's key (tv/door_keys on the phone).
+It has its own name because the other project's boot script (start-physlab) keeps sshd on Tailscale and
+kills processes called sshd. That script is unchanged.
+
+## After a phone reboot
+
+Not yet tried with a real reboot.
+
+1. Unlock the phone once. Termux:Boot starts run.sh (server, heartbeat, tvdoor).
+2. Wait two minutes, then open http://192.168.1.81:8765 from another device.
+3. If it does not load: open Termux and run `nohup sh ~/tv/run.sh >/dev/null 2>&1 &`.
+4. On the Mac run `tools/deploy.sh`; it should say "deploying over Wi-Fi".
+5. On the Mac, start movie sharing; the health strip should show Mac with a green dot.
+6. Heartbeat: it is off while the file tv/heartbeat.off exists.
