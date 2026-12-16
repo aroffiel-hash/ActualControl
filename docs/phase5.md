@@ -24,3 +24,5 @@
 13. **Watch log.** ~/tv/log/watch.jsonl (ts, app/title, event), rotated weekly; folded "This week" card (hours per app, films finished); Movies marks unwatched.
 14. **Remote parity.** Table of every TM2180 button -> key; verify each with tools/eyes.py; add missing (numbers, colours, EXIT, settings, e-Manual) behind "More keys"; record in docs/keys.md.
 15. **Self-healing.** On startup/TV failure: SSDP by UDN, update config.json atomically. Server IP change: regenerate shortcuts, one-line notice in health strip. Movies card notices Mac helper appear/disappear within 20 s.
+
+5.2 extra smoke case: the Viva Riva MP4 (H.264 High 4.1, AAC 5.1) freezes after about 20 s or on seek. Cause not known.

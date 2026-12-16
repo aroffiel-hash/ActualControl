@@ -40,7 +40,7 @@ const DRY={movie:['sound adaptive','picture movie','volume 25','mute off','open 
  sports:['sound amplify','picture standard','volume 25','mute off'],goodnight:['volume 10','power off'],reset:['sound amplify','picture natural']};
 window.fetch=(u,o)=>{let j={ok:true,msg:'ok'};
  if(u==='/state')j=S;else if(u==='/movies')j=L;else if(u==='/movie/status')j=M;
- else if(u==='/config')j={ok:true,cap:100,night_cap:30,night_from:'22:00',night_to:'07:00',app_volume:{},schedules:[],cap_now:S.cap_now,next_episode:true,idle_off_minutes:90};
+ else if(u==='/config')j={ok:true,cap:100,night_cap:30,night_from:'22:00',night_to:'07:00',app_volume:{},schedules:[],cap_now:S.cap_now,next_episode:true,idle_off_minutes:90,app_idle_hours:4,paused_off_minutes:60,apps_complete:false,idle_warn:true};
  else if(u.startsWith('/queue/list'))j={ok:true,queue:[{n:1,id:'aqz-KE-bpKQ',title:'Big Buck Bunny',duration:635}]};
  else if(u.startsWith('/ytsearch'))j={ok:true,results:[{id:'aqz-KE-bpKQ',title:'Big Buck Bunny 60fps 4K',duration:635,channel:'Blender'},{id:'eRsGyueVLvQ',title:'Sintel',duration:888,channel:'Blender'}]};
  else if(u.includes('dry=1'))j={ok:true,msg:DRY[u.split('/')[2].split('?')[0]]};

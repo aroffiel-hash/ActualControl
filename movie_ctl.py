@@ -297,6 +297,9 @@ def track():
         else:
             started(queued["id"], queued["info"])
         return
+    if state == "TRANSITIONING":     # loading or seeking, not stopped: keep hold of the film
+        CUR["stopped"] = 0
+        return
     if state in ("PLAYING", "PAUSED_PLAYBACK"):
         CUR["stopped"] = 0
         CUR["left"] = dur - pos if dur else None

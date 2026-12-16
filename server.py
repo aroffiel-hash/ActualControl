@@ -180,7 +180,8 @@ def set_volume(n):
 
 CONFIG_FILE = os.path.join(HERE, "config.json")
 CONFIG = {"cap": 100, "night_cap": 100, "night_from": "22:00", "night_to": "07:00",
-          "app_volume": {}, "schedules": [], "apps": [], "next_episode": True, "power_guard": False, "idle_off_minutes": 90}
+          "app_volume": {}, "schedules": [], "apps": [], "next_episode": True, "power_guard": False, "idle_off_minutes": 90, "app_idle_hours": 4, "paused_off_minutes": 60,
+          "apps_complete": False, "idle_warn": True, "idle_warn_seconds": 180}
 try:
     with open(CONFIG_FILE) as f:
         CONFIG.update(json.load(f))
@@ -247,10 +248,19 @@ def update_config(new):
                 raise ValueError("bad schedule")
             rows.append({"time": clock(r["time"]), "action": r["action"], "days": r["days"]})
         out["schedules"] = rows
-    if "idle_off_minutes" in new:
-        if type(new["idle_off_minutes"]) is not int or not 0 <= new["idle_off_minutes"] <= 600:
-            raise ValueError("idle minutes must be a whole number 0-600, 0 = never")
-        out["idle_off_minutes"] = new["idle_off_minutes"]
+    for k, low, high, what in (("idle_off_minutes", 0, 600, "idle minutes"), ("paused_off_minutes", 0, 600, "paused minutes"),
+                               ("idle_warn_seconds", 10, 600, "warning seconds")):
+        if k in new:
+            if type(new[k]) is not int or not low <= new[k] <= high:
+                raise ValueError(f"{what} must be a whole number {low}-{high}")
+            out[k] = new[k]
+    if "app_idle_hours" in new:
+        if type(new["app_idle_hours"]) not in (int, float) or not 0 <= new["app_idle_hours"] <= 24:
+            raise ValueError("hours must be 0-24, 0 = never")
+        out["app_idle_hours"] = new["app_idle_hours"]
+    for k in ("apps_complete", "idle_warn"):
+        if k in new:
+            out[k] = bool(new[k])
     if "power_guard" in new:
         out["power_guard"] = bool(new["power_guard"])
         GUARD["on"] = out["power_guard"]
@@ -456,17 +466,25 @@ def power_guard():
         time.sleep(2)
 
 
-# ---------- Idle off: the TV's own auto power off is disabled, so the server turns it off when nothing is
-# going on: no DLNA playback, no known app on screen, and no request, volume or mute change for
-# idle_off_minutes. It cannot see the physical remote's other keys, or what is on HDMI or antenna TV.
+# ---------- Idle off: the TV's own auto power off is disabled, so the server turns it off itself.
+#   movie playing over DLNA: never.  movie paused: after paused_off_minutes, saving the resume point.
+#   otherwise: after app_idle_hours with no phone key or page action and no volume or mute change. Once every
+#   installed app has an id (apps_complete), a screen showing none of them uses idle_off_minutes instead.
+# It cannot see the physical remote's other keys.
 
-IDLE = {"since": time.time(), "sound": None, "why": "not looked yet"}   # "why" is shown by GET /idle
+IDLE = {"since": time.time(), "sound": None, "why": "not looked yet", "paused": None, "warned": None,
+        "gone": None, "loading": None, "request": None, "last_off": None}
 # installed apps that are not in the grid but still mean someone is using the TV: HBO Max (old tile), Xbox, Browser
 ALSO_WATCHED = ("3201601007230", "3202203026799", "3202010022079")
 
 
 def touch(what):
     IDLE.update(since=time.time(), request=what)
+
+
+def log_idle(text):
+    note("idle", what=text)
+    print(f"[{time.strftime('%d %b %H:%M:%S')}] idle off: {text}", flush=True)
 
 
 def app_visible(app_id):
@@ -477,32 +495,75 @@ def app_visible(app_id):
         return False        # not installed
 
 
+def warn_dip(state):
+    """The warning: volume down 5 for two seconds. SetVolume unmutes, so never touch a muted TV."""
+    volume = state["volume"]
+    if state["muted"] or volume < 8:
+        return "muted or quiet, so no volume dip"
+    set_volume(volume - 5)
+    time.sleep(2)
+    ok, after = get_state()
+    if ok and after["volume"] == volume - 5:    # unless someone changed it meanwhile
+        set_volume(volume)
+    return "volume dipped"
+
+
 def idle_step(now):
     """One look at the TV. Turns it off and returns True once it has been idle long enough."""
-    minutes = CONFIG["idle_off_minutes"]
-    if not minutes or power_state() != "on":
-        IDLE.update(since=now, sound=None, why="TV not on, or set to never")
+    power = power_state()
+    if power != "on":
+        IDLE["gone"] = now if IDLE["gone"] is None else IDLE["gone"]
+        if power == "standby" or now - IDLE["gone"] > 60:     # a short network hiccup does not restart the count
+            IDLE.update(since=now, sound=None, paused=None, warned=None, why="TV not on")
         return False
+    IDLE["gone"] = None
     ok, state = get_state()
     if not ok:
         IDLE["why"] = f"volume not read: {state}"
         return False
     sound = (state["volume"], state["muted"])
-    changed = IDLE["sound"] not in (None, sound)
+    if IDLE["sound"] not in (None, sound):
+        IDLE["since"] = now
     IDLE["sound"] = sound
-    playing = movie_ctl.CUR["busy"] or movie_ctl.position()[0] in ("PLAYING", "PAUSED_PLAYBACK", "TRANSITIONING")
+    transport = movie_ctl.position()[0]
+    # loading or seeking counts as playing, but the TV can hang there for good
+    IDLE["loading"] = (now if IDLE["loading"] is None else IDLE["loading"]) if transport == "TRANSITIONING" else None
+    if movie_ctl.CUR["busy"] or transport == "PLAYING" or (IDLE["loading"] is not None and now - IDLE["loading"] < 300):
+        IDLE.update(since=now, paused=None, warned=None, why="movie playing")
+        return False
     ids = [i for _, i in apps().values()] + list(ALSO_WATCHED)
     shown = [i for i, up in zip(ids, POOL.map(app_visible, ids)) if up]
-    if changed or playing or shown:
-        IDLE.update(since=now, why=f"in use: volume changed {changed}, playing {playing}, on screen {shown}")
+    # a paused film left behind another app is not what is being watched
+    paused = transport == "PAUSED_PLAYBACK" and not shown
+    IDLE["paused"] = (now if IDLE["paused"] is None else IDLE["paused"]) if paused else None
+    if paused:
+        case, limit, start = "movie paused", CONFIG["paused_off_minutes"] * 60, max(IDLE["paused"], IDLE["since"])
+    elif shown or not CONFIG["apps_complete"]:
+        case = f"app on screen {shown}" if shown else "no known app on screen"
+        limit, start = CONFIG["app_idle_hours"] * 3600, IDLE["since"]
+    else:
+        case, limit, start = "no app on screen", CONFIG["idle_off_minutes"] * 60, IDLE["since"]
+    if IDLE["warned"] and IDLE["warned"][0] != start:
+        log_idle("warning cancelled by activity")
+        IDLE["warned"] = None
+    IDLE["why"] = f"{case}: {int(now - start)} of {int(limit)} s"
+    if not limit:
         return False
-    if now - IDLE["since"] < minutes * 60:
-        IDLE["why"] = "idle, counting"
+    lead = CONFIG["idle_warn_seconds"] if CONFIG["idle_warn"] else 0
+    if now - start < limit - lead:
         return False
+    if lead and not IDLE["warned"]:
+        IDLE["warned"] = (start, now)
+        log_idle(f"{case}: off in {lead} s; {warn_dip(state)}")
+        return False
+    if now - start < limit or (lead and now - IDLE["warned"][1] < lead):
+        return False
+    reason = f"{case} for {int(now - start)} s with no activity"
+    if paused:
+        movie_ctl.control("stop")       # saves the resume point
     ok, msg = power_off()
-    note("idle off", minutes=minutes, ok=ok, why=msg)
-    print(f"[{time.strftime('%H:%M:%S')}] idle for {minutes} min: {msg}", flush=True)
-    IDLE["since"] = now
+    IDLE.update(since=now, paused=None, warned=None, last_off={"at": time.strftime("%d %b %H:%M:%S"), "reason": reason, "result": msg})
+    log_idle(f"{reason}: {msg}")
     return ok
 
 
@@ -512,7 +573,7 @@ def idle_watch():
             idle_step(time.time())
         except Exception as e:     # the TV did not answer: look again next time
             IDLE["why"] = f"{type(e).__name__}: {e}"
-        time.sleep(20)
+        time.sleep(10)
 
 
 # ---------- Wake: magic packets + power key while in standby ----------
@@ -1250,8 +1311,13 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
 <div class=card><details id=d_set><summary>Settings</summary>
  <label class=sw><span>Open YouTube when TV turns on</span><input type=checkbox id=gd></label>
  <label class=sw><span>Play the next episode automatically</span><input type=checkbox id=nx></label>
- <div class=line><span>Turn the TV off when idle (minutes, 0 = never)</span><input type=number id=idle min=0 max=600></div>
- <div class=sub>Idle means no movie, no app on screen and nothing pressed here.</div>
+ <div class=sec>Turn the TV off by itself (0 = never)</div>
+ <div class=line><span>App open, nothing pressed (hours)</span><input type=number id=i_app min=0 max=24 step=0.5></div>
+ <div class=line><span>Movie paused (minutes)</span><input type=number id=i_paused min=0 max=600></div>
+ <div class=line><span>No app open (minutes)</span><input type=number id=idle min=0 max=600></div>
+ <label class=sw><span>Every installed app is in the list (needed for the line above)</span><input type=checkbox id=i_all></label>
+ <label class=sw><span>Warn first: volume dips 3 minutes before</span><input type=checkbox id=i_warn></label>
+ <div class=sub>Never while a movie is playing. Keys on the TV's own remote are not seen.</div>
 </details></div>
 
 <div id=toast></div>
@@ -1397,12 +1463,16 @@ function drawSch(){
 async function loadCfg(){
   try{const c=await (await fetch('/config')).json();
     $('c_cap').value=c.cap;$('c_night').value=c.night_cap;$('c_from').value=c.night_from;$('c_to').value=c.night_to;
-    APPK.forEach(a=>$('av_'+a).value=c.app_volume[a]??'');$('nx').checked=c.next_episode!==false;$('idle').value=c.idle_off_minutes;rows=c.schedules;drawSch()}catch(e){}
+    APPK.forEach(a=>$('av_'+a).value=c.app_volume[a]??'');$('nx').checked=c.next_episode!==false;$('idle').value=c.idle_off_minutes;$('i_app').value=c.app_idle_hours;$('i_paused').value=c.paused_off_minutes;$('i_all').checked=c.apps_complete;$('i_warn').checked=c.idle_warn;rows=c.schedules;drawSch()}catch(e){}
 }
 $('c_save').onclick=()=>{const av={};APPK.forEach(a=>{const v=$('av_'+a).value;if(v!=='')av[a]=Number(v)});
   save({cap:Number($('c_cap').value||100),night_cap:Number($('c_night').value||100),night_from:$('c_from').value,night_to:$('c_to').value,app_volume:av})};
 $('nx').onchange=()=>save({next_episode:$('nx').checked});
 $('idle').onchange=()=>save({idle_off_minutes:Math.round(Number($('idle').value||0))});
+$('i_app').onchange=()=>save({app_idle_hours:Number($('i_app').value||0)});
+$('i_paused').onchange=()=>save({paused_off_minutes:Math.round(Number($('i_paused').value||0))});
+$('i_all').onchange=()=>save({apps_complete:$('i_all').checked});
+$('i_warn').onchange=()=>save({idle_warn:$('i_warn').checked});
 $('s_add').onclick=()=>{if(!$('s_time').value){say('Pick a time',true);return}
   save({schedules:rows.concat({time:$('s_time').value,action:$('s_act').value,days:$('s_days').value})})};
 loadCfg();
@@ -1771,7 +1841,8 @@ class Handler(BaseHTTPRequestHandler):
             KEYLOG.clear()
         elif path == "/idle":
             self._json(200, {"ok": True, "idle_for": int(time.time() - IDLE["since"]), "why": IDLE["why"],
-                             "minutes": CONFIG["idle_off_minutes"], "last_request": IDLE.get("request")})
+                             "last_request": IDLE["request"],
+                             "last_off": IDLE["last_off"]})
         elif path == "/gate":
             GATE["polled"] = time.time()
             self._json(200, {"ok": True, "armed": os.path.exists(GATE_FILE), "pending": GATE["pending"]})
@@ -1800,9 +1871,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"ok": False, "msg": "too large"})
         raw = self.rfile.read(size)
         parts = path.strip("/").split("/")
-        # anything a person asked for restarts the idle countdown; the build checker and the Mac helper's
-        # regular hello are not people
-        if parts[0] not in ("gate", "media"):
+        # anything a person asked for restarts the idle countdown. Not a person: the build checker, the Mac
+        # helper's regular hello, and the preset dry runs the page fetches just by loading
+        if parts[0] not in ("gate", "media") and "dry=1" not in query:
             touch(f"POST {path} from {self.client_address[0]}")
         try:
             if len(parts) == 2 and parts[0] == "sleep" and parts[1].isdigit() and int(parts[1]) <= 600:
