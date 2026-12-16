@@ -1261,7 +1261,8 @@ PAGE = """<!doctype html><html lang=en><meta charset=utf-8>
 :root{--bg:#0b0d12;--card:#151922;--card2:#1c2230;--txt:#eef1f7;--dim:#9aa4b8;--blue:#3461d6;--acc:#2b3f70;--red:#ff8a8f;--redbg:#3a1a1e;--ok:#3ecf8e}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
-html{font:-apple-system-body}
+html{font:-apple-system-body;background:#0b0d12;overscroll-behavior:none}
+body{overscroll-behavior:none}
 body{margin:0 auto;background:radial-gradient(1200px 600px at 50% -10%,#1a2340 0,var(--bg) 60%) fixed;color:var(--txt);
  font-family:-apple-system,system-ui,sans-serif;font-size:max(16px,1rem);line-height:1.3;
  padding:max(12px,env(safe-area-inset-top)) 12px calc(190px + env(safe-area-inset-bottom));max-width:440px;user-select:none;-webkit-user-select:none}
