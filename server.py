@@ -97,17 +97,65 @@ def upnp(action, extra=""):
     return urllib.request.urlopen(req, timeout=4).read().decode()
 
 
+LAST_VOL = {"at": 0.0, "volume": 0}
+
+
 def get_state():
     try:
-        return True, {"volume": int(re.search(r"CurrentVolume>(\d+)", upnp("GetVolume")).group(1)),
-                      "muted": re.search(r"CurrentMute>(\d)", upnp("GetMute")).group(1) == "1"}
+        volume = int(re.search(r"CurrentVolume>(\d+)", upnp("GetVolume")).group(1))
+        LAST_VOL.update(at=time.time(), volume=volume)
+        return True, {"volume": volume, "muted": re.search(r"CurrentMute>(\d)", upnp("GetMute")).group(1) == "1"}
     except Exception as e:
         return False, f"{type(e).__name__}: {e}"
 
 
 def at_volume_limit():
-    ok, st = get_state()
-    return ok and st["volume"] >= cap_now()     # TV not answering: let the key send and report the real error
+    if time.time() - LAST_VOL["at"] > 3:
+        get_state()     # TV not answering: the old value stands and the key reports the real error
+    return LAST_VOL["volume"] >= cap_now()
+
+
+HOLDABLE = ("KEY_VOLUP", "KEY_VOLDOWN", "KEY_UP", "KEY_DOWN", "KEY_LEFT", "KEY_RIGHT")
+HOLDS = {}              # hold id -> time it expires unless the page refreshes it; 0 once released
+HOLD_LOCK = threading.Lock()
+
+
+def press_once(key):
+    if key == "KEY_VOLUP" and cap_now() < 100 and at_volume_limit():
+        return False, f"volume limit is {cap_now()}"
+    ok, msg = tv.key(key)
+    if ok and key.startswith("KEY_VOL"):
+        LAST_VOL["volume"] += 1 if key == "KEY_VOLUP" else -1
+    return ok, msg
+
+
+def repeat_key(key, hid):
+    start = time.time()
+    ok, _ = press_once(key)
+    time.sleep(0.4)
+    while ok and time.time() < min(HOLDS.get(hid, 0), start + 10):    # 10 s hard stop whatever the page does
+        ok, _ = press_once(key)
+        time.sleep(0.18)
+
+
+def hold(key, hid):
+    if key == "KEY_VOLUP" and cap_now() < 100 and at_volume_limit():
+        return False, f"volume limit is {cap_now()}"
+    with HOLD_LOCK:
+        first = hid not in HOLDS
+        if first or HOLDS[hid]:          # a release that overtook its hold stays released
+            HOLDS[hid] = time.time() + 1.5
+        while len(HOLDS) > 50:
+            HOLDS.pop(next(iter(HOLDS)))
+    if first:
+        threading.Thread(target=repeat_key, args=(key, hid), daemon=True).start()
+    return True, "ok"
+
+
+def release(hid):
+    with HOLD_LOCK:
+        HOLDS[hid] = 0
+    return True, "ok"
 
 
 def set_mute(on):
@@ -1047,17 +1095,23 @@ document.querySelectorAll('button[data-p],button[data-k],button[data-a]').forEac
       navigator.vibrate&&navigator.vibrate(12);send(url,false)});
     return;
   }
-  let t=null,iv=null;
-  const stop=()=>{clearTimeout(t);clearInterval(iv);t=iv=null};
+  let iv=null,hid='';
+  const stop=()=>{if(!iv)return;clearInterval(iv);iv=null;send('/release/'+hid,true)};
   b.addEventListener('pointerdown',e=>{
-    e.preventDefault();navigator.vibrate&&navigator.vibrate(12);send(url,true);
-    if(b.dataset.r)t=setTimeout(()=>{iv=setInterval(()=>send(url,true),180)},400);
+    e.preventDefault();navigator.vibrate&&navigator.vibrate(12);
+    if(!b.dataset.r){send(url,true);return}
+    stop();hid=Math.random().toString(36).slice(2,10);   // the server repeats until released or unrefreshed
+    const beat=()=>send('/hold/'+b.dataset.k+'/'+hid,true);
+    beat();iv=setInterval(beat,800);
   });
   ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,stop));
 });
 const mu=$('mu'),gd=$('gd'),vol=$('vol');let dragging=false,tvPower='';
 async function poll(){
-  try{const j=await (await fetch('/state')).json();
+  try{show(await (await fetch('/state')).json())}catch(e){offline()}
+}
+const offline=()=>{$('pwr').textContent='server offline';$('dot').className='dot'};
+function show(j){
     $('dot').className='dot '+(j.power||'');tvPower=j.power;
     $('pwr').textContent=j.waking?'Waking...':'TV '+j.power;
     $('now').innerHTML=j.power==='on'?(j.app?'Now on: <b>'+j.app+'</b>':'No streaming app in front')+
@@ -1068,10 +1122,12 @@ async function poll(){
     if(typeof j.guard==='boolean')gd.checked=j.guard;
     const f=n=>n>0?'('+Math.floor(n/60)+':'+String(n%60).padStart(2,'0')+' left)':'';
     $('sl').textContent=f(j.sleep_left||0);document.querySelectorAll('[data-s] small').forEach(e=>e.textContent=j.sleep_tv?'TV timer':'server');$('ad').textContent=f(j.ad_left||0);
-  }catch(e){$('pwr').textContent='server offline';$('dot').className='dot'}
 }
 document.querySelectorAll('details[id]').forEach(d=>{d.open=localStorage.getItem(d.id)==='1';d.addEventListener('toggle',()=>localStorage.setItem(d.id,d.open?'1':'0'))});
-setInterval(poll,2500);poll();
+let live=false;
+if(window.EventSource){const es=new EventSource('/events');
+  es.onmessage=e=>{live=true;show(JSON.parse(e.data))};es.onerror=()=>{live=false}}
+setInterval(()=>{if(!live)poll()},2500);poll();
 gd.onchange=async()=>{await send('/guard/'+(gd.checked?'on':'off'),true);poll()};
 mu.onchange=async()=>{await send('/mute/'+(mu.checked?'on':'off'),true);poll()};
 vol.oninput=()=>{dragging=true;$('volnum').textContent=vol.value};
@@ -1158,6 +1214,41 @@ def play_movie(req):
     return movie_ctl.play(req.get("id"), req.get("sub") or "auto", 0 if req.get("restart") else None)
 
 
+def state_payload():
+    power = power_state()
+    base = {"power": power, "waking": WAKE["active"], "guard": GUARD["on"], "sleep_left": _left("sleep"), "ad_left": _left("ad")}
+    if power != "on":  # skip UPnP while the TV is off/standby
+        return {"ok": False, "msg": "tv not on", **base}
+    ok, st = get_state()
+    return {"ok": ok, **base, "app": NOW["app"], "app_key": NOW["app_key"], "running": NOW["running"],
+            "sleep_tv": bool(NOW["app_key"]) and not movie_ctl.CUR["id"], **(st if ok else {"msg": st})}
+
+
+class Events(threading.Condition):
+    listeners = 0
+    data = None
+
+
+EVENTS = Events()
+
+
+def publisher():
+    """Reads the state once for everyone, and only while a page is listening."""
+    while True:
+        with EVENTS:
+            while not EVENTS.listeners:
+                EVENTS.data = None
+                EVENTS.wait()
+        try:
+            data = json.dumps(state_payload())
+            with EVENTS:
+                EVENTS.data = data
+                EVENTS.notify_all()
+        except Exception:
+            pass
+        time.sleep(1)
+
+
 def own_address(host):
     """Accept only a literal private/loopback address, localhost or *.local as Host: a web page that
     rebinds its own domain to the phone's address still sends its domain name here."""
@@ -1191,6 +1282,35 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def events(self):
+        """Server-sent events: the state whenever it changes, a comment line as heartbeat otherwise."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        sent, quiet = None, time.time()
+        with EVENTS:
+            EVENTS.listeners += 1
+            EVENTS.notify_all()
+        try:
+            while True:
+                if EVENTS.data != sent and EVENTS.data is not None:
+                    sent = EVENTS.data
+                    self.wfile.write(f"data: {sent}\n\n".encode())
+                    quiet = time.time()
+                elif time.time() - quiet > 15:
+                    self.wfile.write(b": alive\n\n")
+                    quiet = time.time()
+                with EVENTS:
+                    EVENTS.wait(1.5)
+        except OSError:
+            pass        # the page went away
+        finally:
+            with EVENTS:
+                EVENTS.listeners -= 1
+
     def do_GET(self):
         if self.refused():
             return
@@ -1222,14 +1342,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/config":
             self._json(200, {"ok": True, **CONFIG, "cap_now": cap_now()})
         elif path == "/state":
-            power = power_state()
-            base = {"power": power, "waking": WAKE["active"], "guard": GUARD["on"], "sleep_left": _left("sleep"), "ad_left": _left("ad")}
-            if power != "on":  # skip UPnP while the TV is off/standby
-                return self._json(200, {"ok": False, "msg": "tv not on", **base})
-            ok, st = get_state()
-            self._json(200, {"ok": ok, **base, "app": NOW["app"], "app_key": NOW["app_key"],
-                             "running": NOW["running"], "sleep_tv": bool(NOW["app_key"]) and not movie_ctl.CUR["id"],
-                             **(st if ok else {"msg": st})})
+            self._json(200, state_payload())
+        elif path == "/events":
+            self.events()
         else:
             self._json(404, {"ok": False, "msg": "not found"})
 
@@ -1314,6 +1429,10 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     update_config(json.loads(body))
                     ok, msg = True, "saved"
+            elif len(parts) == 3 and parts[0] == "hold" and parts[1] in HOLDABLE and re.fullmatch(r"[a-z0-9]{1,16}", parts[2]):
+                ok, msg = hold(parts[1], parts[2])
+            elif len(parts) == 2 and parts[0] == "release" and re.fullmatch(r"[a-z0-9]{1,16}", parts[1]):
+                ok, msg = release(parts[1])
             elif parts == ["key", "KEY_VOLUP"] and cap_now() < 100 and at_volume_limit():
                 ok, msg = False, f"volume limit is {cap_now()}"
             elif len(parts) == 2 and parts[0] == "key" and parts[1] in ALLOWED_KEYS:
@@ -1346,6 +1465,7 @@ if __name__ == "__main__":
     threading.Thread(target=tv.watchdog, daemon=True).start()
     threading.Thread(target=tv.keepalive, daemon=True).start()
     threading.Thread(target=now_poller, daemon=True).start()
+    threading.Thread(target=publisher, daemon=True).start()
     threading.Thread(target=power_guard, daemon=True).start()
     threading.Thread(target=cap_guard, daemon=True).start()
     threading.Thread(target=scheduler, daemon=True).start()
