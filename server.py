@@ -344,7 +344,7 @@ def power_guard():
                 for _ in range(5):
                     if power_state() != "on" or not GUARD["on"] or WAKE["active"] or NOW["app_key"] or movie_ctl.CUR["busy"] or movie_ctl.CUR["id"]:
                         break
-                    tv.app(APPS[DEFAULT_WAKE_APP][1])
+                    launch_app(DEFAULT_WAKE_APP)
                     time.sleep(6)
             last = st
         except Exception:
@@ -401,7 +401,7 @@ def wake(mute_after=False, timeout=60, app=None):
                 if app in APPS:  # land on an app instead of the TV input (Samsung TV Plus)
                     for _ in range(8):  # the TV needs a few seconds after boot to accept app launches
                         time.sleep(2)
-                        ok, _msg = tv.app(APPS[app][1])
+                        ok, _msg = launch_app(app)
                         if ok:
                             break
                 return True
@@ -515,51 +515,96 @@ def press(seq):
     return True, "ok"
 
 
-def _reset_app():
-    """Menu key sequences only work from a known state: an app in front, Smart Hub and Settings
-    closed. HOME closes any Settings panel (and opens the hub); relaunching the foreground app
-    (or YouTube if none) then closes the hub. If the app never comes to the front we refuse to
-    send any menu keys (a blind OK could launch Samsung TV Plus)."""
-    key = NOW.get("app_key") or "youtube"
-    tv.key("KEY_HOME")
-    time.sleep(2.5)
-    ok, msg = tv.app(APPS[key][1])
-    if not ok:
-        return False, msg, key
-    for _ in range(15):
-        time.sleep(1)
-        if NOW.get("app_key") == key:
-            time.sleep(2)
-            return True, "ok", key
-    return False, f"{APPS[key][0]} did not come to the front", key
+def front_app():
+    """Ask the TV right now (NOW is polled and can be several seconds old)."""
+    for key, (_label, app_id) in APPS.items():
+        try:
+            if jget(f"http://{TV_IP}:8001/api/v2/applications/{app_id}").get("visible"):
+                return key
+        except Exception:
+            continue
+    return None
 
 
-def run_menu(seq):
-    ok, msg, key = _reset_app()
-    if not ok:
-        return False, "menu keys not sent: " + msg
-    ok, msg = press(seq)
-    tv.key("KEY_HOME")  # closes the Settings panel, which RETURN does not
-    time.sleep(2.0)
-    tv.app(APPS[key][1])  # back to the app: closes the Smart Hub bar, leaves a clean state
-    time.sleep(3)
-    return ok, msg
+def settle(key):
+    """After a menu routine: POST the app that was in front again and check over REST that it is
+    still there. This does NOT close Settings or the Smart Hub bar (probed by photo); only
+    close_by_switching() does that. With no app in front (a movie) there is nothing to launch."""
+    if not key:
+        return True, "ok"
+    for _ in range(2):
+        tv.app(APPS[key][1])
+        time.sleep(3)
+        if front_app() == key:
+            return True, "ok"
+    return False, f"{APPS[key][0]} is not back in front"
 
 
 def set_picture(name):
-    idx = PICTURE[name]
-    # Same route as sound: Home -> Menu (Imagen is selected first) -> Modo de Imagen list.
-    return run_menu([("KEY_HOME", 1, 3.0), ("KEY_MENU", 1, 2.5), ("KEY_UP", 6, 0.3),
-                  ("KEY_RIGHT", 1, 0.8), ("KEY_ENTER", 1, 1.2), ("KEY_UP", 5, 0.3),
-                  ("KEY_DOWN", idx, 0.3), ("KEY_ENTER", 1, 1.0), ("KEY_RETURN", 2, 0.8)])
+    """Fixed route proven by photo (tools/prove_pictures.py): KEY_PMODE opens the list without
+    wrapping, so four UPs reach the top; ENTER selects and closes it. Never sends KEY_HOME."""
+    key = front_app()
+    ok, msg = press([("KEY_PMODE", 1, 1.2), ("KEY_UP", 4, 0.5), ("KEY_DOWN", PICTURE[name], 0.5),
+                     ("KEY_ENTER", 1, 1.5)])
+    settled, why = settle(key)
+    return (ok and settled), (why if ok else msg)
+
+
+def close_by_switching(key):
+    """The only Home-free way found to close Settings: launch a different app, then the one that
+    was in front. Launching the app already in front, RETURN and EXIT all leave something open."""
+    other = "netflix" if key == "youtube" else "youtube"
+    tv.app(APPS[other][1])
+    for _ in range(10):
+        time.sleep(1)
+        if front_app() == other:
+            break
+    time.sleep(2)
+    return settle(key)
+
+
+# Off: 10-run test through the server set the wrong mode twice (dropped keys). Re-test after the
+# websocket fix (reader thread + ping) and only then switch on.
+SOUND_ENABLED = False
 
 
 def set_sound(name):
-    idx = SOUND[name]
-    return run_menu([("KEY_HOME", 1, 3.0), ("KEY_MENU", 1, 2.5), ("KEY_UP", 6, 0.3),
-                  ("KEY_DOWN", 1, 0.6), ("KEY_RIGHT", 1, 0.8), ("KEY_DOWN", 1, 0.6),
-                  ("KEY_ENTER", 1, 1.2), ("KEY_UP", 3, 0.3), ("KEY_DOWN", idx, 0.3),
-                  ("KEY_ENTER", 1, 1.0), ("KEY_RETURN", 2, 0.8)])
+    """Sound mode has no key, so this drives the Settings menu (tools/prove_sound.py). It needs a
+    known app in front to switch back to, so it refuses over a movie or the home screen."""
+    if not SOUND_ENABLED:
+        return False, "sound mode is switched off until key presses are reliable"
+    key = front_app()
+    if not key:
+        return False, "open YouTube or another app first: sound mode cannot be changed over a movie"
+    ok, msg = press([("KEY_MENU", 1, 2.5), ("KEY_DOWN", 1, 1.2), ("KEY_RIGHT", 1, 1.2),
+                     ("KEY_UP", 4, 0.5), ("KEY_DOWN", 1, 1.2), ("KEY_ENTER", 1, 1.5),
+                     ("KEY_UP", 3, 0.5), ("KEY_DOWN", SOUND[name], 0.5), ("KEY_ENTER", 1, 1.5)])
+    closed, why = close_by_switching(key)
+    if ok and closed:
+        return True, "sent, unverified"   # nothing can read the sound mode back
+    return False, why if ok else msg
+
+
+def launch_app(key):
+    """Launch from a button or wake. YouTube sometimes (not always) opens on its profile picker
+    after being closed; LEFT x3, ENTER picks the first profile and is harmless on its home screen."""
+    fresh = False
+    if key == "youtube":
+        try:
+            fresh = not jget(f"http://{TV_IP}:8001/api/v2/applications/{APPS[key][1]}").get("running")
+        except Exception:
+            pass
+    ok, msg = tv.app(APPS[key][1])
+    if ok and fresh:
+        def pick_profile():
+            time.sleep(12)
+            if front_app() == "youtube" and MENU_BUSY.acquire(blocking=False):
+                try:
+                    press([("KEY_LEFT", 3, 0.8), ("KEY_ENTER", 1, 0.5)])
+                finally:
+                    MENU_BUSY.release()
+        threading.Thread(target=pick_profile, daemon=True).start()
+    return ok, msg
 
 
 def run_preset(name, dry=False):
@@ -568,7 +613,7 @@ def run_preset(name, dry=False):
     if "picture" in p:
         steps.append(f"picture {p['picture']}")
     if "sound" in p:
-        steps.append(f"sound {p['sound']}")
+        steps.append(f"sound {p['sound']} (skipped: switched off)")
     if "volume" in p:
         steps.append(f"volume {p['volume']}")
     if "mute" in p:
@@ -586,10 +631,11 @@ def run_preset(name, dry=False):
             ok, msg = set_picture(p["picture"])
             if not ok:
                 return False, msg
-        if "sound" in p:
+        if "sound" in p and SOUND_ENABLED and front_app():
             ok, msg = set_sound(p["sound"])
             if not ok:
                 return False, msg
+            steps.append("sound sent, unverified")
         if "volume" in p:
             set_volume(p["volume"])
         if "mute" in p:
@@ -801,17 +847,12 @@ details summary{cursor:pointer;color:var(--dim);padding:6px 2px}
 </div>
 
 <div class=sec>More</div>
-<div class="card flat"><details id=d_modes><summary>Picture &amp; sound mode</summary>
+<div class="card flat"><details id=d_modes><summary>Picture mode</summary>
  <div class=lbl style="margin-top:0">Picture</div>
  <div class="row c5" style="margin:0">
   <button data-p="/picture/dynamic">Dynamic</button><button data-p="/picture/standard">Standard</button>
   <button data-p="/picture/natural">Natural</button><button data-p="/picture/movie">Movie</button>
   <button data-p="/picture/filmmaker">Filmmaker</button>
- </div>
- <div class=lbl>Sound</div>
- <div class="row c3" style="margin:0">
-  <button data-p="/sound/standard">Standard</button><button data-p="/sound/adaptive">Adaptive</button>
-  <button data-p="/sound/amplify">Amplify</button>
  </div>
 </details></div>
 <div class="card flat"><details id=d_remote><summary>Remote</summary>
@@ -862,7 +903,7 @@ async function send(url,quiet){
   const slow=SLOW.test(url);
   if(slow){if(busy){say('Still working on the last one',true);return}busy=true;say('Working... (up to ~30s, TV leaves the app)',false,40000)}
   try{const r=await fetch(url,{method:'POST'});const j=await r.json();
-      if(!j.ok)say(j.msg||'error',true);else if(slow)say('Done');else if(!quiet)say(typeof j.msg==='string'?j.msg:'done');
+      if(!j.ok)say(j.msg||'error',true);else if(slow)say(j.msg==='sent, unverified'?j.msg:'Done');else if(!quiet)say(typeof j.msg==='string'?j.msg:'done');
       return j;}catch(e){say('server offline',true)}
   finally{if(slow)busy=false}
 }
@@ -1105,7 +1146,7 @@ class Handler(BaseHTTPRequestHandler):
             elif len(parts) == 2 and parts[0] == "key" and (parts[1] in ALLOWED_KEYS or re.fullmatch(r"KEY_[A-Z0-9_]{1,30}", parts[1])):
                 ok, msg = tv.key(parts[1])
             elif len(parts) == 2 and parts[0] == "app" and parts[1] in APPS:
-                ok, msg = tv.app(APPS[parts[1]][1])
+                ok, msg = launch_app(parts[1])
                 if ok:
                     apply_app_volume(parts[1])
             else:

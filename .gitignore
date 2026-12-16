@@ -7,3 +7,5 @@ __pycache__/
 config.json
 resume.json
 cap/
+tools/golden/**/*.mp4
+tools/golden/probes/
