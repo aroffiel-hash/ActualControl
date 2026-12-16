@@ -1265,7 +1265,7 @@ html{font:-apple-system-body;background:#0b0d12;overscroll-behavior:none}
 body{overscroll-behavior:none}
 body{margin:0 auto;background:radial-gradient(1200px 600px at 50% -10%,#1a2340 0,var(--bg) 60%) fixed;color:var(--txt);
  font-family:-apple-system,system-ui,sans-serif;font-size:max(16px,1rem);line-height:1.3;
- padding:max(12px,env(safe-area-inset-top)) 12px calc(190px + env(safe-area-inset-bottom));max-width:440px;user-select:none;-webkit-user-select:none}
+ padding:max(12px,env(safe-area-inset-top)) 12px calc(var(--bar,190px) + 14px);max-width:440px;user-select:none;-webkit-user-select:none}
 .card{background:var(--card);border:1px solid #ffffff14;border-radius:20px;padding:12px;margin:10px 0;box-shadow:0 8px 24px #0006}
 .pill{display:flex;align-items:center;gap:10px;font-weight:600}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--dim);box-shadow:0 0 0 4px #ffffff0d;flex:none}
@@ -1301,7 +1301,7 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
 .app.now{border-color:var(--ok);box-shadow:0 0 16px #3ecf8e44}
 .app.bg:after{content:'';position:absolute;top:6px;right:6px;width:6px;height:6px;border-radius:50%;background:var(--ok)}
 .pre button{padding:11px 2px;font-weight:600;border:2px solid transparent;min-width:0}
-.pre button small{display:block;font-weight:400;font-size:11px;color:var(--dim);margin-top:4px;line-height:1.25}
+.pre button small{display:block;font-weight:400;font-size:11px;color:var(--dim);margin-top:4px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pre button.on,.timers button.on{border-color:var(--ok);box-shadow:0 0 12px #3ecf8e44}
 .pre button.off small{color:#c9787d}
 .chip{display:none;font-size:11px;color:var(--ok);font-weight:600}.pre button.on .chip{display:block}
@@ -1331,10 +1331,12 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
 #bar{position:fixed;left:0;right:0;bottom:0;background:#10131bf2;border-top:1px solid #ffffff14;padding:8px 12px max(8px,env(safe-area-inset-bottom))}
 #bar>*{max-width:416px;margin-left:auto;margin-right:auto}
 #bar .row{margin-top:0;margin-bottom:6px}#bar button{padding:13px 0;font-weight:600}
+#keys.one{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-bottom:6px}#keys.one .row{display:contents}
+#keys.one button{font-size:13px;white-space:nowrap}
 #health{display:flex;align-items:center;flex-wrap:wrap;gap:10px;font-size:11px;color:var(--dim)}
 #health .dot{width:7px;height:7px;box-shadow:none;margin-right:4px}
 #last{margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#toast{position:fixed;left:50%;bottom:calc(178px + env(safe-area-inset-bottom));transform:translate(-50%,40px);opacity:0;width:max-content;max-width:90vw;
+#toast{position:fixed;left:50%;bottom:calc(var(--bar,178px) + 8px);transform:translate(-50%,40px);opacity:0;width:max-content;max-width:90vw;
  background:#000e;border:1px solid #ffffff22;padding:10px 16px;border-radius:12px;transition:.2s;pointer-events:none}
 #toast.show{opacity:1;transform:translate(-50%,0)}#toast.err{border-color:#e5484d;color:#ffb3b6;pointer-events:auto}
 #toast.err:after{content:' Tap to dismiss.';color:var(--dim);font-size:12px}
@@ -1468,7 +1470,7 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
 
 <div id=toast></div>
 <div id=bar>
- <div id=keys>
+ <div id=keys class=one>
   <div class="row c3"><button data-k=KEY_VOLDOWN data-r=1>VOL &minus;</button><button data-k=KEY_MUTE>Mute</button><button data-k=KEY_VOLUP data-r=1>VOL +</button></div>
   <div class="row c3" id=navrow><button data-k=KEY_RETURN>Back</button><button data-k=KEY_ENTER>OK</button><button data-k=KEY_HOME>Home</button></div>
   <div class="row c4" id=movrow hidden><button id=mvb>&#8722;30s</button><button id=mvpp>Pause</button><button id=mvfw>+30s</button><button id=mvx class=off>Stop</button></div>
@@ -1485,7 +1487,12 @@ function say(msg,err,ms){if(!err&&toast.classList.contains('err'))return;
   toast.textContent=msg;toast.className='show'+(err?' err':'');clearTimeout(tt);if(!err)tt=setTimeout(()=>toast.className='',ms||1800)}
 toast.onclick=()=>toast.className='';
 const clearWork=()=>{if(!toast.classList.contains('err'))toast.className=''};
-function did(url,ms,ok){$('last').textContent=(ok?'':'failed: ')+url.slice(1).split('?')[0]+' '+ms+' ms'}
+let recent=[];const took=ms=>ms<1000?ms+' ms':(ms/1000).toFixed(1)+' s';
+function did(url,ms,ok){const name=url.slice(1).split('?')[0],now=Date.now();
+  recent=recent.filter(a=>now-a.at<600000).concat({name,ms,at:now});
+  const top=recent.reduce((a,b)=>b.ms>a.ms?b:a);
+  $('last').textContent=(ok?'':'failed: ')+name+' '+took(ms)+(top.ms>ms?' · slowest '+top.name+' '+took(top.ms):'')}
+new ResizeObserver(()=>document.documentElement.style.setProperty('--bar',$('bar').offsetHeight+'px')).observe($('bar'));
 let busy=false;
 const SLOW=/^[/](preset|picture|sound|sleep)[/]/;
 async function send(url,quiet){
@@ -1629,7 +1636,10 @@ const WORD={'sound adaptive':'Adaptable','sound standard':'Estándar','sound amp
  'picture natural':'Natural','picture dynamic':'Dinámico','mute on':'muted','mute off':'','power off':'TV off'};
 all('.pre button[data-n]',async b=>{
   try{const j=await (await fetch(b.dataset.p+'?dry=1',{method:'POST'})).json();
-    b.querySelector('small').textContent=j.msg.map(s=>s.includes('(skipped')?'':s in WORD?WORD[s]:s.replace('volume ','vol ').replace('open ','')).filter(Boolean).join(' · ')}catch(e){}
+    const pick=['picture ','volume ','power off','sound '],words=[];   // the two things that matter most
+    for(const p of pick){const s=j.msg.find(x=>x.startsWith(p)&&!x.includes('(skipped'));if(!s)continue;
+      const w=s.startsWith('volume ')?s.slice(7):WORD[s]||s;if(!words.includes(w))words.push(w)}
+    b.querySelector('small').textContent=words.slice(0,2).join(' · ')}catch(e){}
 });
 
 let mvList=[],mvSt={},mvDrag=false;
@@ -1693,7 +1703,7 @@ async function mvLoad(){
 }
 async function mvPoll(){
   try{const j=await (await fetch('/movie/status')).json();mvSt=j;playing=!!j.playing;
-    $('mvnow').hidden=!playing;$('mvcont').hidden=playing||$('mvpick').hidden;$('mvnext').hidden=!(playing&&j.next);$('mvhead').hidden=$('mvstart').hidden=playing;$('movrow').hidden=!playing;$('navrow').hidden=playing;
+    $('mvnow').hidden=!playing;$('mvcont').hidden=playing||$('mvpick').hidden;$('mvnext').hidden=!(playing&&j.next);$('mvhead').hidden=$('mvstart').hidden=playing;$('movrow').hidden=!playing;$('navrow').hidden=playing;$('keys').classList.toggle('one',!playing);
     if(!playing){$('mvs').parentNode.hidden=false;return}
     if(j.next)$('mvnexttext').textContent='Next: '+j.next.label+' in '+j.next.in+' s';
     const left=Math.max(0,j.dur-j.pos),end=new Date(Date.now()+left*1000);
