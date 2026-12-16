@@ -341,8 +341,13 @@ def post(url, data, timeout=90):
 
 
 def hello():
-    failed_at = None
+    failed_at, pause = None, os.path.join(CACHE, "hello.pause")
     while True:  # tells the remote where the Mac is, even when its address changes
+        # tools/probe_phone.py makes this file so that nothing of ours talks to the phone; it lapses after 3 h
+        if os.path.exists(pause) and time.time() - os.path.getmtime(pause) < 3 * 3600:
+            failed_at = None
+            time.sleep(20)
+            continue
         try:
             lost = 0 if failed_at is None else int(time.monotonic() - failed_at)
             post(PHONE + "/media/hello", f"{PORT} {lost}" if lost >= 30 else str(PORT), timeout=5)
