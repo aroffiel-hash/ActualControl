@@ -7,6 +7,7 @@ Hotkey-friendly:  curl -X POST http://127.0.0.1:8765/key/KEY_VOLDOWN
 import base64
 import collections
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -40,7 +41,7 @@ ALLOWED_KEYS = {
     "KEY_UP", "KEY_DOWN", "KEY_LEFT", "KEY_RIGHT", "KEY_ENTER",
     "KEY_RETURN", "KEY_HOME", "KEY_MENU", "KEY_SOURCE", "KEY_INFO",
     "KEY_CHUP", "KEY_CHDOWN", "KEY_PLAY", "KEY_PAUSE", "KEY_STOP",
-    "KEY_REWIND", "KEY_FF", "KEY_GUIDE",
+    "KEY_REWIND", "KEY_FF", "KEY_GUIDE", "KEY_PMODE", "KEY_SLEEP",
 } | {f"KEY_{n}" for n in range(10)}
 
 # key -> (label, app id). IDs verified installed on this TV via the app-status endpoint.
@@ -102,6 +103,11 @@ def get_state():
                       "muted": re.search(r"CurrentMute>(\d)", upnp("GetMute")).group(1) == "1"}
     except Exception as e:
         return False, f"{type(e).__name__}: {e}"
+
+
+def at_volume_limit():
+    ok, st = get_state()
+    return ok and st["volume"] >= cap_now()     # TV not answering: let the key send and report the real error
 
 
 def set_mute(on):
@@ -959,8 +965,8 @@ details summary{cursor:pointer;color:var(--dim);padding:6px 2px}
 <div class="card flat">
  <div class=lbl style="margin-top:0">Sleep timer <span id=sl></span></div>
  <div class="row c4" style="margin:0">
-  <button data-p="/sleep/30">30m</button><button data-p="/sleep/60">60m</button>
-  <button data-p="/sleep/90">90m</button><button data-p="/sleep/0">Off</button>
+  <button data-p="/sleep/30" data-s=30>30m<br><small>server</small></button><button data-p="/sleep/60" data-s=60>60m<br><small>server</small></button>
+  <button data-p="/sleep/90">90m<br><small>server</small></button><button data-p="/sleep/0">Off</button>
  </div>
  <div class=lbl>Mute for ads <span id=ad></span></div>
  <div class="row c4" style="margin:0">
@@ -1021,22 +1027,23 @@ const $=id=>document.getElementById(id), toast=$('toast');
 let tt=null;
 function say(msg,err,ms){toast.textContent=msg;toast.className='show'+(err?' err':'');clearTimeout(tt);tt=setTimeout(()=>toast.className='',ms||1800)}
 let busy=false;
-const SLOW=/^[/](preset|picture|sound)[/]/;
+const SLOW=/^[/](preset|picture|sound|sleep)[/]/;
 async function send(url,quiet){
   const slow=SLOW.test(url);
   if(slow){if(busy){say('Still working on the last one',true);return}busy=true;say('Working... (up to ~30s, TV leaves the app)',false,40000)}
   try{const r=await fetch(url,{method:'POST'});const j=await r.json();
-      if(!j.ok)say(j.msg||'error',true);else if(slow)say(j.msg==='sent, unverified'?j.msg:'Done');else if(!quiet)say(typeof j.msg==='string'?j.msg:'done');
+      if(!j.ok)say(j.msg||'error',true);else if(slow)say(typeof j.msg==='string'&&j.msg!=='ok'?j.msg:'Done',false,4000);else if(!quiet)say(typeof j.msg==='string'?j.msg:'done');
       return j;}catch(e){say('server offline',true)}
   finally{if(slow)busy=false}
 }
 document.querySelectorAll('button[data-p],button[data-k],button[data-a]').forEach(b=>{
-  const url=b.dataset.p||(b.dataset.k?'/key/'+b.dataset.k:'/app/'+b.dataset.a);
+  let url=b.dataset.p||(b.dataset.k?'/key/'+b.dataset.k:'/app/'+b.dataset.a);
   const instant=b.dataset.r||(b.dataset.k&&b.dataset.k!=='KEY_POWER');
   if(!instant){  // presets, apps, power, wake...: act on tap release, never on the start of a scroll
     const risky=b.dataset.k==='KEY_POWER'||url==='/preset/goodnight';
     b.addEventListener('click',e=>{e.preventDefault();
       if(risky&&!confirm(url==='/preset/goodnight'?'Lower volume and turn the TV off?':'Turn the TV off/on?'))return;
+      if(b.dataset.k==='KEY_POWER')url=tvPower==='on'?'/power/off':'/power/on';
       navigator.vibrate&&navigator.vibrate(12);send(url,false)});
     return;
   }
@@ -1048,10 +1055,10 @@ document.querySelectorAll('button[data-p],button[data-k],button[data-a]').forEac
   });
   ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,stop));
 });
-const mu=$('mu'),gd=$('gd'),vol=$('vol');let dragging=false;
+const mu=$('mu'),gd=$('gd'),vol=$('vol');let dragging=false,tvPower='';
 async function poll(){
   try{const j=await (await fetch('/state')).json();
-    $('dot').className='dot '+(j.power||'');
+    $('dot').className='dot '+(j.power||'');tvPower=j.power;
     $('pwr').textContent=j.waking?'Waking...':'TV '+j.power;
     $('now').innerHTML=j.power==='on'?(j.app?'Now on: <b>'+j.app+'</b>':'No streaming app in front')+
       (j.running&&j.running.length?' &middot; open in background: '+j.running.join(', '):''):'&nbsp;';
@@ -1060,7 +1067,7 @@ async function poll(){
     else if(j.power!=='on'){$('volnum').textContent='--'}
     if(typeof j.guard==='boolean')gd.checked=j.guard;
     const f=n=>n>0?'('+Math.floor(n/60)+':'+String(n%60).padStart(2,'0')+' left)':'';
-    $('sl').textContent=f(j.sleep_left||0);$('ad').textContent=f(j.ad_left||0);
+    $('sl').textContent=f(j.sleep_left||0);document.querySelectorAll('[data-s] small').forEach(e=>e.textContent=j.sleep_tv?'TV timer':'server');$('ad').textContent=f(j.ad_left||0);
   }catch(e){$('pwr').textContent='server offline';$('dot').className='dot'}
 }
 document.querySelectorAll('details[id]').forEach(d=>{d.open=localStorage.getItem(d.id)==='1';d.addEventListener('toggle',()=>localStorage.setItem(d.id,d.open?'1':'0'))});
@@ -1151,7 +1158,31 @@ def play_movie(req):
     return movie_ctl.play(req.get("id"), req.get("sub") or "auto", 0 if req.get("restart") else None)
 
 
+def own_address(host):
+    """Accept only a literal private/loopback address, localhost or *.local as Host: a web page that
+    rebinds its own domain to the phone's address still sends its domain name here."""
+    name = host.rsplit(":", 1)[0].strip("[]").lower()
+    if name == "localhost" or name.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    return ip.is_private or ip.is_loopback
+
+
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"      # keep-alive; every response carries Content-Length
+    timeout = 60                       # an idle kept-alive connection gives its thread back
+
+    def refused(self):
+        host, origin = self.headers.get("Host", ""), self.headers.get("Origin")
+        if own_address(host) and origin in (None, f"http://{host}"):
+            return False
+        self.close_connection = True
+        self._json(403, {"ok": False, "msg": "refused: not this remote's own page"})
+        return True
+
     def _json(self, code, obj):
         body = json.dumps(obj).encode()
         self.send_response(code)
@@ -1161,6 +1192,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.refused():
+            return
         path = self.path.split("?")[0]
         if path == "/":
             body = PAGE.encode()
@@ -1195,12 +1228,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"ok": False, "msg": "tv not on", **base})
             ok, st = get_state()
             self._json(200, {"ok": ok, **base, "app": NOW["app"], "app_key": NOW["app_key"],
-                             "running": NOW["running"], **(st if ok else {"msg": st})})
+                             "running": NOW["running"], "sleep_tv": bool(NOW["app_key"]) and not movie_ctl.CUR["id"],
+                             **(st if ok else {"msg": st})})
         else:
             self._json(404, {"ok": False, "msg": "not found"})
 
     def do_POST(self):
+        if self.refused():
+            return
         path, _, query = self.path.partition("?")
+        # read the body now, whatever the route: an unread one would corrupt the next request on this connection
+        size = int(self.headers.get("Content-Length") or 0)
+        if not 0 <= size <= 4000:
+            self.close_connection = True
+            return self._json(400, {"ok": False, "msg": "too large"})
+        raw = self.rfile.read(size)
         parts = path.strip("/").split("/")
         try:
             if len(parts) == 2 and parts[0] == "sleep" and parts[1].isdigit() and int(parts[1]) <= 600:
@@ -1240,10 +1282,9 @@ class Handler(BaseHTTPRequestHandler):
             elif len(parts) == 2 and parts[0] == "sound" and parts[1] in SOUND:
                 ok, msg = exclusive(set_sound, parts[1], background="bg=1" in query)
             elif parts in (["media", "hello"], ["movie", "play"]):
-                size = int(self.headers.get("Content-Length") or 0)
                 if not 0 < size <= 1000:
                     return self._json(400, {"ok": False, "msg": "nothing sent"})
-                body = self.rfile.read(size).decode()
+                body = raw.decode()
                 if parts == ["media", "hello"]:
                     movie_ctl.hello(self.client_address[0], body)
                     ok, msg = True, "ok"
@@ -1263,10 +1304,9 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     ok, msg = False, "tv not reachable"
             elif parts in (["youtube"], ["text"], ["config"]):
-                size = int(self.headers.get("Content-Length") or 0)
-                if not 0 < size <= 4000:
+                if not size:
                     return self._json(400, {"ok": False, "msg": "nothing sent"})
-                body = self.rfile.read(size).decode("utf-8", "replace")
+                body = raw.decode("utf-8", "replace")
                 if parts == ["youtube"]:
                     ok, msg = cast_youtube(body.strip())
                 elif parts == ["text"]:
@@ -1274,9 +1314,9 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     update_config(json.loads(body))
                     ok, msg = True, "saved"
-            elif parts == ["key", "KEY_VOLUP"] and cap_now() < 100 and get_state()[1]["volume"] >= cap_now():
+            elif parts == ["key", "KEY_VOLUP"] and cap_now() < 100 and at_volume_limit():
                 ok, msg = False, f"volume limit is {cap_now()}"
-            elif len(parts) == 2 and parts[0] == "key" and (parts[1] in ALLOWED_KEYS or re.fullmatch(r"KEY_[A-Z0-9_]{1,30}", parts[1])):
+            elif len(parts) == 2 and parts[0] == "key" and parts[1] in ALLOWED_KEYS:
                 ok, msg = tv.key(parts[1], query[7:] if query.startswith("expect=") else None)
             elif len(parts) == 2 and parts[0] == "app" and parts[1] in APPS:
                 ok, msg = launch_app(parts[1])

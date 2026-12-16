@@ -159,29 +159,29 @@ def saturated(frame, boxes):
     return sum(min(p) >= 250 for p in px) / len(px)
 
 
-def is_bar(frame, at, bar):
+def is_bar(frame, at, bar, side=(5, 10)):
     """The highlight itself, by shape: white just inside all of its top and bottom, darker just outside all four
     sides. Its text is not required: the camera clips the highlighted row when the scene behind is dark."""
     x0, y0, x1, y1 = moved(bar, at)
     inside = [(x0 + 8, y0 + 3, x1 - 8, y0 + 7), (x0 + 8, y1 - 7, x1 - 8, y1 - 3)]
     outside = [(x0 + 170, y0 - 9, x0 + 350 if x1 - x0 > 400 else x1 - 30, y0 - 5), (x0 + 30, y1 + 5, x1 - 30, y1 + 9),
-               (x0 - 10, y0 + 10, x0 - 5, y1 - 10), (x1 + 5, y0 + 10, x1 + 10, y1 - 10)]
+               (x0 - side[1], y0 + 10, x0 - side[0], y1 - 10), (x1 + side[0], y0 + 10, x1 + side[1], y1 - 10)]
     if x1 - x0 <= 400:      # popup item: its neighbours touch it above and below
         outside[0], outside[1] = (x0 + 20, y0 - 9, x1 - 20, y0 - 5), (x0 + 20, y1 + 5, x1 - 20, y1 + 9)
     return (all(share(frame, b, lambda r, g, bl: r >= 225) > 0.95 for b in inside)
             and all(sum(reds(frame, b)) / len(reds(frame, b)) <= 194 for b in outside))
 
 
-def judge_rows(frame, at, rows, focus, bar):
+def judge_rows(frame, at, rows, focus, bar, blank_area=OUTSIDE, side=(5, 10)):
     """Exactly the expected row is above the focus threshold, shaped like the highlight; every other row is
     at most 194 and has its text."""
     others = [moved(blank, at) for i, (_, blank) in enumerate(rows) if i != focus]
-    if saturated(frame, [moved(b, at) for b in OUTSIDE] + others) > 0.05:
+    if saturated(frame, [moved(b, at) for b in blank_area] + others) > 0.05:
         return "unreadable"
     level = [sum(reds(frame, moved(blank, at))) / len(reds(frame, moved(blank, at))) for _, blank in rows]
     if any(194 < v < 225 for v in level) or not all(has_text(frame, moved(t, at)) for i, (t, _) in enumerate(rows) if i != focus):
         return "unreadable"
-    ok = [v >= 225 for v in level] == [i == focus for i in range(len(rows))] and is_bar(frame, at, bar)
+    ok = [v >= 225 for v in level] == [i == focus for i in range(len(rows))] and is_bar(frame, at, bar, side)
     return "pass" if ok else "fail"
 
 
@@ -210,6 +210,24 @@ def sound_list(frame, index):
 CHECKS["sound_row"] = sound_row
 CHECKS["sound_value"] = sound_value
 CHECKS["sound_list"] = sound_list
+
+
+# Picture mode popup (KEY_PMODE). Items 0-3 sit at fixed places; the list scrolls for FILMMAKER, which is
+# therefore never approved.
+PICTURE_TITLE = (340, 546, 520, 580)
+PICTURE_Y = (365, 414, 463, 512)
+PICTURE_ROWS = [((640, y + 10, 820, y + 42), (795, y + 14, 825, y + 36)) for y in PICTURE_Y]
+
+
+def picture_list(frame, index):
+    at = locate(frame, "imagen", PICTURE_TITLE)
+    if not at or index >= len(PICTURE_Y):
+        return "fail"
+    y = PICTURE_Y[index]
+    return judge_rows(frame, at, PICTURE_ROWS, index, (628, y, 862, y + 50), blank_area=[], side=(2, 6))
+
+
+CHECKS["picture_list"] = picture_list
 
 
 class Approver:
