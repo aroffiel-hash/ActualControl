@@ -23,7 +23,13 @@ One seen on 16 Dec: no answer to ping for up to 5 minutes while asleep; Wi-Fi st
 The health strip at the bottom of the remote shows "phone reachable since". It moves when the Mac
 helper gets through again after failing for 30 s or more, so nothing is noticed while the Mac is off.
 
-Two-hour ping test: result to be added.
+Two-hour reachability test (16 Dec; one TCP connect to :8765 every 5 min, phone on USB power):
+- Heartbeat off: 0 of 24 failed. Weak: the Mac slept part of the time, so later probes came in bunches.
+- Heartbeat on: 1 of 24 failed, 15:51:43 ("Host is down"). The phone's own ping to the Mac failed at
+  15:51:42, so the phone was awake and running; its ping to the router in the same round did not fail.
+  The break was between the phone and the Mac, not the phone asleep. The Mac's Wi-Fi log shows nothing.
+- Neither run shows that the heartbeat helps. An iPhone reaching the phone is a separate path and was
+  not tested; moving the phone to a wall charger changes its power regime, so test again there.
 
 ## Router (Huawei HG8145V5, checked 16 Dec 12:35)
 
