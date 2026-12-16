@@ -3,7 +3,7 @@
   movie_share.py            run the share server
   movie_share.py play FILE  play FILE on the TV (server must be running)
 The TV may read videos and subtitles; the phone remote may list and prepare them."""
-import glob, hashlib, json, os, re, subprocess, sys, threading, time, urllib.parse, urllib.request
+import glob, hashlib, json, os, re, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import cast_resolve
 
@@ -21,8 +21,14 @@ CACHE = os.path.expanduser("~/Library/Caches/tvremote")
 FF = "/opt/homebrew/bin/"
 VIDEO_EXT = {".mkv": "video/x-mkv", ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".avi": "video/x-msvideo"}
 TEXT_SUBS = {"subrip", "ass", "ssa", "mov_text", "webvtt", "text"}
-BAD_AUDIO = {"dts", "truehd"}  # this TV generation has no decoder for these
+# What this TV refuses, measured with generated clips (docs/codecs.md). Anything not listed is sent as it is.
+BAD_AUDIO = {"dts", "truehd"}           # in any container
+BAD_AUDIO_MP4 = {"flac"}                # plays from MKV, not from MP4
+MP4_LIKE = {".mp4", ".m4v", ".mov"}
+CACHE_LIMIT = 30e9                      # converted films kept, oldest deleted first
 ADDED, PROBES, CONVERTING = set(), {}, {}
+CONVERT_LOCK = threading.Lock()
+JOINED = {}     # playlist -> when the TV first asked for it since Play was pressed
 
 
 def vid(path):
@@ -175,25 +181,117 @@ def make_srt(path, sub):
     return out
 
 
-def playable(path):
-    """(file to stream, None) or (None, message) while an audio-only conversion runs."""
-    audio = next((s for s in probe(path) if s.get("codec_type") == "audio"), {})
-    if audio.get("codec_name") not in BAD_AUDIO:
+def length(path):
+    out = subprocess.run([FF + "ffprobe", "-v", "error", "-of", "csv=p=0", "-show_entries", "format=duration", path],
+                         capture_output=True, text=True, timeout=60).stdout
+    return int(float(out or 0))
+
+
+def plan(path):
+    """What has to be converted for this TV: None, or (video arguments, audio arguments, can stream while converting)."""
+    streams = probe(path)
+    video = next((s for s in streams if s.get("codec_type") == "video" and not s.get("disposition", {}).get("attached_pic")), {})
+    audio = next((s for s in streams if s.get("codec_type") == "audio"), {})
+    bad_video = video.get("codec_name") == "h264" and video.get("pix_fmt") not in ("yuv420p", "yuvj420p", None)
+    codec = audio.get("codec_name")
+    mp4 = os.path.splitext(path)[1].lower() in MP4_LIKE
+    bad_audio = codec in BAD_AUDIO or (mp4 and codec in BAD_AUDIO_MP4)
+    if not bad_video and not bad_audio:
+        return None
+    v = ["-c:v", "h264_videotoolbox", "-pix_fmt", "yuv420p", "-b:v", "10M"] if bad_video else ["-c:v", "copy"]
+    if codec in BAD_AUDIO:
+        a = ["-c:a", "eac3", "-ac", str(min(int(audio.get("channels") or 2), 6)), "-b:a", "640k"]
+    else:
+        a = ["-c:a", "copy"]            # includes FLAC from MP4: only the container was the problem
+    # the pieces served while converting are MPEG-TS, which takes H.264 and HEVC but not AV1, VP9 or FLAC
+    live = (bad_video or video.get("codec_name") in ("h264", "hevc")) and not (a[1] == "copy" and codec == "flac")
+    return v, a, live
+
+
+def prune(keep):
+    films = sorted((os.path.join(CACHE, f) for f in os.listdir(CACHE) if f.endswith("-tv.mkv")), key=os.path.getmtime)
+    total = sum(map(os.path.getsize, films))
+    for f in films:
+        if total <= CACHE_LIMIT or f == keep:
+            continue
+        total -= os.path.getsize(f)
+        os.remove(f)
+    for folder in glob.glob(os.path.join(CACHE, "h-*")):     # pieces: kept a while, the TV may still be on them
+        if os.path.basename(folder)[2:] not in CONVERTING and time.time() - os.path.getmtime(folder) > 4 * 3600:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def finish(key, job, folder, out, live):
+    """Wait for the conversion, keep one seekable MKV, and forget the job."""
+    try:
+        keep(job, folder, out, live)
+    finally:
+        CONVERTING.pop(key, None)
+
+
+def keep(job, folder, out, live):
+    if job.wait() != 0:
+        return
+    if live:
+        done = subprocess.run([FF + "ffmpeg", "-v", "error", "-y", "-i", os.path.join(folder, "index.m3u8"), "-map", "0",
+                               "-c", "copy", "-f", "matroska", out + ".part"])
+        if done.returncode != 0:
+            return
+    os.replace(out + ".part", out)
+    prune(out)
+
+
+def progress(playlist, path):
+    try:
+        with open(playlist) as f:
+            done = sum(float(line[8:].split(",")[0]) for line in f if line.startswith("#EXTINF:"))
+        return f", {min(99, int(100 * done / length(path)))}% done"
+    except (OSError, ZeroDivisionError, ValueError):
+        return ""
+
+
+def playable(path, wait=45, stream=True):
+    """(file to stream, None) when nothing needs converting or it is already done; (None, message) otherwise.
+    While an H.264/HEVC result is being made the "file" is its growing HLS playlist, unless stream is False
+    (subtitles only show on the finished copy)."""
+    how = plan(path)
+    if not how:
         return path, None
-    out = os.path.join(CACHE, vid(path) + ".mkv")
+    v, a, live = how
+    key = vid(path)
+    out, folder = os.path.join(CACHE, key + "-tv.mkv"), os.path.join(CACHE, "h-" + key)
     if os.path.exists(out):
         return out, None
-    job = CONVERTING.get(out)
-    if job and job.poll() not in (None, 0):
-        CONVERTING.pop(out)
-        return None, "audio conversion failed"
-    if job and job.poll() == 0:
-        os.replace(out + ".part", out)
-        return out, None
-    if not job:
-        CONVERTING[out] = subprocess.Popen([FF + "ffmpeg", "-v", "error", "-y", "-i", path, "-map", "0:v:0", "-map", "0:a:0",
-                                            "-c:v", "copy", "-c:a", "eac3", "-ac", "6", "-b:a", "640k", "-f", "matroska", out + ".part"])
-    return None, "converting the sound for this TV, try again in a few minutes"
+    with CONVERT_LOCK:
+        job = CONVERTING.get(key)
+        if not job:
+            shutil.rmtree(folder, ignore_errors=True)       # leftovers of a run that was stopped half way
+            cmd = [FF + "ffmpeg", "-nostdin", "-v", "error", "-y", "-i", path, "-map", "0:v:0", "-map", "0:a:0?", *v, *a]
+            if live:
+                os.makedirs(folder)
+                cmd += ["-f", "hls", "-hls_time", "6", "-hls_playlist_type", "event",
+                        "-hls_segment_filename", os.path.join(folder, "seg%d.ts"), os.path.join(folder, "index.m3u8")]
+            else:
+                cmd += ["-f", "matroska", out + ".part"]
+            job = CONVERTING[key] = subprocess.Popen(cmd)
+            threading.Thread(target=finish, args=(key, job, folder, out, live), daemon=True).start()
+    playlist = os.path.join(folder, "index.m3u8")
+    end = time.time() + wait
+    while True:
+        if os.path.exists(out):
+            return out, None
+        if stream and live and os.path.exists(playlist):
+            with open(playlist) as f:
+                text = f.read()
+            if text.count("#EXTINF") >= 3 or "#EXT-X-ENDLIST" in text:
+                return playlist, None
+        if job.poll() not in (None, 0):
+            return None, "the conversion failed"
+        if time.time() > end:
+            if stream:
+                return None, "converting for this TV, try again in a few minutes"
+            return None, f"converting{progress(playlist, path)}: subtitles need the finished copy (or choose subtitles Off to watch now)"
+        time.sleep(1)
 
 
 class Awake:
@@ -263,15 +361,19 @@ class H(BaseHTTPRequestHandler):
                     blank = incomplete(path)
                     if blank:
                         return self.reply(200, {"ok": False, "msg": f"this file is incomplete ({blank}% of it is blank)"})
-                    stream, waiting = playable(path)
-                    if waiting:
-                        return self.reply(200, {"ok": False, "msg": waiting})
                     subs, want = subtitles(path), q.get("sub", "auto")
                     sub = auto_sub(subs) if want == "auto" else next((s for s in subs if s[0] == want), None)
+                    stream, waiting = playable(path, wait=3 if sub else 45, stream=not sub)
+                    if waiting:
+                        return self.reply(200, {"ok": False, "msg": waiting})
                     ext = os.path.splitext(stream)[1].lower()
+                    partial = ext == ".m3u8"
+                    JOINED.pop(stream, None)
                     srt = os.path.basename(make_srt(path, sub)) if sub else None
                     return self.reply(200, {"ok": True, "name": os.path.splitext(os.path.basename(path))[0][-90:],
-                                            "path": f"/m/{vid(path)}{ext}", "mime": VIDEO_EXT[ext],
+                                            "path": f"/h/{vid(path)}/index.m3u8" if partial else f"/m/{vid(path)}{ext}",
+                                            "mime": "application/vnd.apple.mpegurl" if partial else VIDEO_EXT[ext],
+                                            "partial": partial, "duration": length(path) if partial else None,
                                             "next": following(path, all_), "sub": sub[0] if sub else "off", "sub_path": f"/s/{srt}" if srt else None})
             elif who in (TV_IP, "127.0.0.1"):
                 cast = cast_resolve.file_for(url.path)
@@ -282,6 +384,13 @@ class H(BaseHTTPRequestHandler):
                 if m and m[1] in videos():
                     stream = playable(videos()[m[1]])[0]
                     return self.send_file(stream, VIDEO_EXT[os.path.splitext(stream)[1].lower()], q.get("sub"))
+                m = re.fullmatch(r"/h/([0-9a-f]{12})/(index\.m3u8|seg\d+\.ts)", url.path)
+                if m:
+                    piece = os.path.join(CACHE, "h-" + m[1], m[2])
+                    if os.path.isfile(piece):
+                        if m[2].endswith("m3u8"):
+                            return self.send_playlist(piece)
+                        return self.send_file(piece, "video/mp2t", None)
                 m = re.fullmatch(r"/s/([0-9a-f]{12}-[ex]\d+\.srt)", url.path)
                 if m:
                     return self.send_file(os.path.join(CACHE, m[1]), "text/srt", None)
@@ -291,6 +400,22 @@ class H(BaseHTTPRequestHandler):
         except Exception as e:
             print("error", type(e).__name__, e, flush=True)
             self.reply(500, {"ok": False, "msg": f"{type(e).__name__}: {e}"})
+
+    def send_playlist(self, path):
+        with open(path) as f:
+            text = f.read()
+        if time.time() - JOINED.setdefault(path, time.time()) < 8:     # the TV joins near the newest end, so at first that end is the beginning
+            lines = text.splitlines(True)
+            third = [i for i, line in enumerate(lines) if line.startswith("#EXTINF")][3:4]
+            if third:
+                text = "".join(lines[:third[0]])
+        body = text.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/vnd.apple.mpegurl")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def send_file(self, path, mime, sub):
         size = os.path.getsize(path)

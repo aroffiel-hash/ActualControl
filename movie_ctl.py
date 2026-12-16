@@ -104,6 +104,12 @@ def position():
     return state, seconds(tag("RelTime", info)), seconds(tag("TrackDuration", info))
 
 
+def whole():
+    """position(), with the film's real length while it is still being converted (the TV only knows the part made)."""
+    state, pos, dur = position()
+    return state, pos, CUR["length"] if CUR.get("partial") else dur
+
+
 def clock(s):
     return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}"
 
@@ -143,7 +149,8 @@ def media(info):
 
 def started(vid, info):
     """Note what is on now, and what comes after it."""
-    CUR.update(id=vid, name=info["name"], sub=info["sub"], next=info.get("next"), queued=None, cancelled=False, left=None)
+    CUR.update(id=vid, name=info["name"], sub=info["sub"], next=info.get("next"), queued=None, cancelled=False, left=None,
+               partial=bool(info.get("partial")), length=info.get("duration"))
     RECENT[vid] = int(time.time())
     with open(RECENT_FILE, "w") as f:
         json.dump(RECENT, f)
@@ -178,9 +185,14 @@ def play(vid, sub="auto", start=None):
             for _ in range(30):
                 time.sleep(1)
                 state, pos, dur = position()
-                if state == "PLAYING" and dur:
+                if state == "PLAYING" and (dur or info.get("partial") and pos >= 1):
                     if start > 10:
-                        seek(start - 3)
+                        try:
+                            seek(start - 3)
+                        except Exception:
+                            if not info.get("partial"):
+                                raise
+                            return True, "playing from the start: it cannot jump while the film is being converted"
                     return True, f"playing from {clock(start)}" if start > 10 else "playing"
             return False, "the TV did not start the video"
         finally:
@@ -220,7 +232,7 @@ def cast(link):
                     if attempt == 3:
                         raise
                     time.sleep(3)
-            CUR.update(id="cast", name=info["name"], sub="off", next=None, queued=None, cancelled=False, left=None,
+            CUR.update(id="cast", name=info["name"], sub="off", next=None, queued=None, cancelled=False, left=None, partial=False,
                        length=info.get("duration"), at=0)
             for _ in range(20):
                 time.sleep(1)
@@ -236,7 +248,7 @@ def cast(link):
 def control(action, arg=None):
     if action in ("pause", "stop"):
         if action == "stop" and CUR["id"]:
-            _state, pos, dur = position()
+            _state, pos, dur = whole()
             save_resume(CUR["id"], pos, dur)
         soap("Pause" if action == "pause" else "Stop")
         if action == "stop":
@@ -250,6 +262,13 @@ def control(action, arg=None):
                 pass
     elif action == "resume":
         soap("Play", "<Speed>1</Speed>")
+    elif action in ("seek", "skip") and CUR.get("partial"):
+        # the TV cannot jump in a stream that is still being made: start over on the finished copy once there is one
+        target = int(arg) if action == "seek" else position()[1] + int(arg)
+        info = prepare(CUR["id"])
+        if not info or info.get("partial"):
+            return False, "cannot jump yet: the film is still being converted"
+        return play(CUR["id"], CUR["sub"], start=max(0, target))
     elif action == "seek":
         seek(int(arg))
     elif action == "skip":
@@ -264,7 +283,7 @@ def control(action, arg=None):
 def status():
     if not CUR["id"]:
         return {"ok": True, "playing": False, "busy": CUR["busy"]}
-    state, pos, dur = position()
+    state, pos, dur = whole()
     upcoming = None
     if OPT["next"] and CUR["next"] and not CUR["cancelled"] and dur and dur - pos <= 15:
         upcoming = {"label": CUR["next"]["label"], "in": max(0, dur - pos)}
@@ -287,9 +306,9 @@ def prepare(vid):
 
 def track():
     """One look at the player: keep the resume point, queue the next episode, notice when the TV moved on."""
-    state, pos, dur = position()
+    state, pos, dur = whole()
     queued = CUR["queued"]
-    if queued and f"/m/{queued['id']}." in soap("GetPositionInfo"):
+    if queued and re.search(rf"/(m/{queued['id']}\.|h/{queued['id']}/)", soap("GetPositionInfo")):
         RESUME.pop(CUR["id"], None)              # the TV only moves on after the end
         if CUR["cancelled"] or not OPT["next"]:
             soap("Stop")
