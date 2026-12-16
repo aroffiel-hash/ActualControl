@@ -985,6 +985,8 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
 .line input,.line select{font:inherit;color:var(--txt);background:var(--card2);border:0;border-radius:12px;padding:10px;min-width:0;user-select:text;-webkit-user-select:text}
 .line input[type=url],.line input[type=text]{flex:1}.line input[type=number]{width:80px}.line button{padding:10px 14px;flex:none}
 .title{font-size:16px;font-weight:600}
+#mvcont:not(:empty){margin-bottom:10px}
+.cont{display:block;width:100%;margin-top:6px;padding:11px 12px;text-align:left;font-size:14px}
 .card details{margin:0}.card summary{list-style:none;display:flex;justify-content:space-between;align-items:center;font-weight:600;padding:2px}
 .card summary::-webkit-details-marker{display:none}
 .card summary:after{content:"\\25BE";color:var(--dim)}.card details[open] summary:after{content:"\\25B4"}
@@ -1046,8 +1048,10 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
  <div id=mvnow hidden>
   <div class=title id=mvt style="margin-top:10px"></div>
   <div class=sub id=mvtime></div>
+  <div class=line id=mvnext hidden><span id=mvnexttext></span><button id=mvnextno>Cancel</button></div>
   <input type=range id=mvpos min=0 max=100 value=0 aria-label="Position in the movie">
  </div>
+ <div id=mvcont></div>
  <div id=mvpick>
   <div id=mvhead><select id=mvf aria-label=Movie></select>
   <div class=title id=mvtitle style="margin-top:8px"></div>
@@ -1296,7 +1300,7 @@ function mvSubs(){
   if(!v)return;
   [['auto','Subtitles: automatic'],['off','Subtitles: off'],...v.subs.map(x=>[x.id,'Subtitles: '+x.label])]
     .forEach(([val,text])=>sel.add(new Option(text,val)));
-  const s=scene(v.name),en=v.subs.find(x=>/^eng?\\b/i.test(x.label));
+  const s=v.show?{...scene(v.name),title:v.show+' '+v.label}:scene(v.name),en=v.subs.find(x=>/^eng?\\b/i.test(x.label));
   $('mvtitle').textContent=s.title;
   $('mvinfo').textContent=[s.res,s.audio,en&&('English'+(/SDH/i.test(en.label)?' SDH':''))].filter(Boolean).join(' · ');
   $('mvplay').textContent=v.resume>30?'▶ Resume '+hms(v.resume):'▶ Play';
@@ -1305,23 +1309,40 @@ function mvShare(ok,msg){
   $('mvpick').hidden=!ok;
   $('mvmsg').textContent=ok?msg:'Mac not sharing. Start Movie Sharing on it.';
 }
+function drawContinue(){
+  const box=$('mvcont');box.textContent='';
+  const list=mvList.filter(v=>v.resume>30).sort((a,b)=>b.seen-a.seen).slice(0,3);
+  if(!list.length)return;
+  const head=document.createElement('div');head.className='sub';head.textContent='Continue watching';box.append(head);
+  list.forEach(v=>{const b=document.createElement('button');b.className='cont';
+    b.textContent=(v.show?v.label+' · '+v.show:scene(v.name).title)+' · '+hms(v.resume);
+    b.onclick=()=>{say('starting\u2026',false,8000);post('/movie/play',JSON.stringify({id:v.id,sub:'auto'})).then(mvPoll)};box.append(b)});
+}
 async function mvLoad(){
   try{const j=await (await fetch('/movies')).json();
     mvShare(j.ok,j.ok&&!j.videos.length?'No videos in Downloads or Movies':'');
+    $('mvcont').hidden=!j.ok||playing;
     if(!j.ok){mvList=[];return}
     const keep=$('mvf').value;
     if(JSON.stringify(j.videos)===JSON.stringify(mvList))return;
     mvList=j.videos;$('mvf').textContent='';
-    mvList.forEach(v=>$('mvf').add(new Option(scene(v.name).title,v.id)));
+    const groups={};
+    [...mvList].sort((a,b)=>a.show&&b.show?a.show.localeCompare(b.show)||a.season-b.season||a.episode-b.episode:0).forEach(v=>{
+      if(!v.show){$('mvf').add(new Option(scene(v.name).title,v.id));return}
+      let g=groups[v.show.toLowerCase()];
+      if(!g){g=groups[v.show.toLowerCase()]=document.createElement('optgroup');g.label=v.show;$('mvf').append(g)}
+      g.append(new Option(v.show+' '+v.label,v.id))});
+    drawContinue();
     if(mvList.some(v=>v.id===keep))$('mvf').value=keep;
-    $('mvf').hidden=mvList.length<2;
+    $('mvf').hidden=mvList.length<2;$('mvtitle').hidden=mvList.length>1;
     mvSubs();
   }catch(e){}
 }
 async function mvPoll(){
   try{const j=await (await fetch('/movie/status')).json();mvSt=j;playing=!!j.playing;
-    $('mvnow').hidden=!playing;$('mvhead').hidden=$('mvstart').hidden=playing;$('movrow').hidden=!playing;$('navrow').hidden=playing;
+    $('mvnow').hidden=!playing;$('mvcont').hidden=playing||$('mvpick').hidden;$('mvnext').hidden=!(playing&&j.next);$('mvhead').hidden=$('mvstart').hidden=playing;$('movrow').hidden=!playing;$('navrow').hidden=playing;
     if(!playing){$('mvs').parentNode.hidden=false;return}
+    if(j.next)$('mvnexttext').textContent='Next: '+j.next.label+' in '+j.next.in+' s';
     const left=Math.max(0,j.dur-j.pos),end=new Date(Date.now()+left*1000);
     $('mvt').textContent=j.cast?j.name:scene(j.name).title;
     $('mvtime').textContent=!j.dur?hms(j.pos):hms(j.pos)+' / '+hms(j.dur)+' · '+hms(left)+' left · ends at '+String(end.getHours()).padStart(2,'0')+':'+String(end.getMinutes()).padStart(2,'0');
@@ -1334,7 +1355,7 @@ async function mvPoll(){
 const mvGo=restart=>{const id=$('mvf').value;if(!id)return;say('starting…',false,8000);
   post('/movie/play',JSON.stringify({id,sub:$('mvs').value,restart})).then(mvPoll)};
 $('mvplay').onclick=()=>mvGo(false);$('mvzero').onclick=()=>mvGo(true);
-$('mvf').onchange=mvSubs;
+$('mvf').onchange=mvSubs;$('mvnextno').onclick=()=>post('/movie/nextcancel').then(mvPoll);
 $('mvs').onchange=()=>{const v=$('mvs').value;
   if(mvSt.playing&&mvSt.id===$('mvf').value&&v!=='auto'){say('changing subtitles…',false,8000);post('/movie/sub/'+v).then(mvPoll)}};
 $('mvb').onclick=()=>post('/movie/skip/-30').then(mvPoll);$('mvfw').onclick=()=>post('/movie/skip/30').then(mvPoll);
@@ -1590,7 +1611,7 @@ class Handler(BaseHTTPRequestHandler):
                     ok, msg = True, "ok"
                 else:
                     ok, msg = play_movie(json.loads(body))
-            elif parts[0] == "movie" and len(parts) == 2 and parts[1] in ("pause", "resume", "stop"):
+            elif parts[0] == "movie" and len(parts) == 2 and parts[1] in ("pause", "resume", "stop", "nextcancel"):
                 ok, msg = movie_ctl.control(parts[1])
             elif parts[0] == "movie" and len(parts) == 3 and (
                     (parts[1] in ("seek", "skip") and re.fullmatch(r"-?\d{1,6}", parts[2]))

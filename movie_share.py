@@ -29,6 +29,30 @@ def vid(path):
     return hashlib.sha1(path.encode()).hexdigest()[:12]
 
 
+EPISODE = re.compile(r"^(.*?)[ ._\-\[(]+(?:s(\d{1,2})[ ._-]?e(\d{1,3})|(\d{1,2})x(\d{2,3}))(?!\d)", re.I)
+
+
+def episode(path):
+    """{show, season, episode, label} from a name like Show.S01E03 or Show 1x03, else None."""
+    m = EPISODE.match(os.path.splitext(os.path.basename(path))[0])
+    if not m:
+        return None
+    season, number = int(m[2] or m[4]), int(m[3] or m[5])
+    show = re.sub(r"[._]+", " ", m[1]).strip(" -")
+    return {"show": show, "season": season, "episode": number, "label": f"S{season:02d}E{number:02d}"}
+
+
+def following(path, all_):
+    """The next episode of the same show among the shared videos, or None."""
+    this = episode(path)
+    if not this:
+        return None
+    later = sorted((e["season"], e["episode"], i, e["label"]) for i, p in all_.items()
+                   if (e := episode(p)) and e["show"].lower() == this["show"].lower()
+                   and (e["season"], e["episode"]) > (this["season"], this["episode"]))
+    return {"id": later[0][2], "label": later[0][3]} if later else None
+
+
 def videos():
     found = {}
     for root in ROOTS:
@@ -179,7 +203,7 @@ class H(BaseHTTPRequestHandler):
                     items = sorted(all_.items(), key=lambda kv: -os.path.getmtime(kv[1]))
                     return self.reply(200, {"ok": True, "videos": [
                         {"id": i, "name": os.path.splitext(os.path.basename(p))[0][-90:],
-                         "subs": [{"id": s[0], "label": s[1]} for s in subtitles(p)]} for i, p in items]})
+                         "subs": [{"id": s[0], "label": s[1]} for s in subtitles(p)], **(episode(p) or {})} for i, p in items]})
                 path = all_.get(q.get("id"))
                 if url.path == "/api/prepare" and path:
                     stream, waiting = playable(path)
@@ -191,7 +215,7 @@ class H(BaseHTTPRequestHandler):
                     srt = os.path.basename(make_srt(path, sub)) if sub else None
                     return self.reply(200, {"ok": True, "name": os.path.splitext(os.path.basename(path))[0][-90:],
                                             "path": f"/m/{vid(path)}{ext}", "mime": VIDEO_EXT[ext],
-                                            "sub": sub[0] if sub else "off", "sub_path": f"/s/{srt}" if srt else None})
+                                            "next": following(path, all_), "sub": sub[0] if sub else "off", "sub_path": f"/s/{srt}" if srt else None})
             elif who in (TV_IP, "127.0.0.1"):
                 cast = cast_resolve.file_for(url.path)
                 if cast:

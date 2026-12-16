@@ -1,1 +1,2 @@
 2026-12-16  Phase 5.1 cast anything: probes mp4/HLS/MP3 over http play, raw TS and direct https do not. YouTube and MP3 links played end to end via the Mac (photo checked); seeking refused while a long video is still being prepared.
+2026-12-16  Phase 5.3 series: SetNextAVTransportURI accepted; three 45 s test episodes: E01 to E02 advanced by itself after the countdown, Cancel at E03 held. Test entries removed afterwards.

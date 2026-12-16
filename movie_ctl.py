@@ -7,13 +7,20 @@ RESUME_FILE = os.path.join(HERE, "resume.json")
 NS = "urn:schemas-upnp-org:service:AVTransport:1"
 TV_IP = "192.168.1.84"
 HOST = {"base": None, "seen": 0.0}
-CUR = {"id": None, "name": None, "sub": "off", "busy": False, "stopped": 0}
+CUR = {"id": None, "name": None, "sub": "off", "busy": False, "stopped": 0,
+       "next": None, "queued": None, "cancelled": False, "left": None}
+RECENT_FILE = os.path.join(HERE, "recent.json")     # video id -> last time it was started
 LOCK = threading.Lock()
 try:
     with open(RESUME_FILE) as f:
         RESUME = json.load(f)
 except Exception:
     RESUME = {}
+try:
+    with open(RECENT_FILE) as f:
+        RECENT = json.load(f)
+except Exception:
+    RECENT = {}
 
 
 def hello(ip, port):
@@ -73,6 +80,30 @@ def save_resume(vid, pos, dur):
         json.dump(RESUME, f)
 
 
+def media(info):
+    """(url, DIDL metadata) for what the Mac's /api/prepare answered."""
+    url, caption = HOST["base"] + info["path"], ""
+    if info["sub_path"]:
+        srt = HOST["base"] + info["sub_path"]
+        url += "?sub=" + info["sub_path"].rsplit("/", 1)[1]
+        caption = (f'<sec:CaptionInfoEx sec:type="srt">{srt}</sec:CaptionInfoEx>'
+                   f'<sec:CaptionInfo sec:type="srt">{srt}</sec:CaptionInfo>')
+    didl = ('<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" '
+            'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:sec="http://www.sec.co.kr/">'
+            f'<item id="0" parentID="-1" restricted="1"><dc:title>{escape(info["name"])}</dc:title>'
+            '<upnp:class>object.item.videoItem</upnp:class>'
+            f'<res protocolInfo="http-get:*:{info["mime"]}:DLNA.ORG_OP=01">{escape(url)}</res>{caption}</item></DIDL-Lite>')
+    return url, didl
+
+
+def started(vid, info):
+    """Note what is on now, and what comes after it."""
+    CUR.update(id=vid, name=info["name"], sub=info["sub"], next=info.get("next"), queued=None, cancelled=False, left=None)
+    RECENT[vid] = int(time.time())
+    with open(RECENT_FILE, "w") as f:
+        json.dump(RECENT, f)
+
+
 def play(vid, sub="auto", start=None):
     """The TV must already be on. start=None resumes where this video was left."""
     if not re.fullmatch(r"[0-9a-f]{12}", vid or "") or not re.fullmatch(r"auto|off|[ex]\d+", sub or ""):
@@ -84,17 +115,7 @@ def play(vid, sub="auto", start=None):
         start = RESUME.get(vid, 0) if start is None else start
         CUR.update(busy=True, stopped=0)
         try:
-            url, caption, extra = HOST["base"] + info["path"], "", ""
-            if info["sub_path"]:
-                srt = HOST["base"] + info["sub_path"]
-                url += "?sub=" + info["sub_path"].rsplit("/", 1)[1]
-                caption = (f'<sec:CaptionInfoEx sec:type="srt">{srt}</sec:CaptionInfoEx>'
-                           f'<sec:CaptionInfo sec:type="srt">{srt}</sec:CaptionInfo>')
-            didl = ('<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" '
-                    'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:sec="http://www.sec.co.kr/">'
-                    f'<item id="0" parentID="-1" restricted="1"><dc:title>{escape(info["name"])}</dc:title>'
-                    '<upnp:class>object.item.videoItem</upnp:class>'
-                    f'<res protocolInfo="http-get:*:{info["mime"]}:DLNA.ORG_OP=01">{escape(url)}</res>{caption}</item></DIDL-Lite>')
+            url, didl = media(info)
             try:
                 soap("Stop")
             except Exception:
@@ -108,7 +129,7 @@ def play(vid, sub="auto", start=None):
                     if attempt == 7:
                         raise
                     time.sleep(3)
-            CUR.update(id=vid, name=info["name"], sub=info["sub"])
+            started(vid, info)
             for _ in range(30):
                 time.sleep(1)
                 state, pos, dur = position()
@@ -154,7 +175,7 @@ def cast(link):
                     if attempt == 3:
                         raise
                     time.sleep(3)
-            CUR.update(id="cast", name=info["name"], sub="off")
+            CUR.update(id="cast", name=info["name"], sub="off", next=None, queued=None, cancelled=False, left=None)
             for _ in range(20):
                 time.sleep(1)
                 state, pos, _dur = position()
@@ -174,6 +195,13 @@ def control(action, arg=None):
         soap("Pause" if action == "pause" else "Stop")
         if action == "stop":
             CUR["id"] = None
+    elif action == "nextcancel":
+        CUR["cancelled"] = True
+        if CUR["queued"]:   # try to take it back; the tracker stops the TV if it switches anyway
+            try:
+                soap("SetNextAVTransportURI", "<NextURI></NextURI><NextURIMetaData></NextURIMetaData>")
+            except Exception:
+                pass
     elif action == "resume":
         soap("Play", "<Speed>1</Speed>")
     elif action == "seek":
@@ -191,7 +219,10 @@ def status():
     if not CUR["id"]:
         return {"ok": True, "playing": False, "busy": CUR["busy"]}
     state, pos, dur = position()
-    return {"ok": True, "playing": True, "busy": CUR["busy"], "id": CUR["id"], "name": CUR["name"],
+    upcoming = None
+    if CUR["next"] and not CUR["cancelled"] and dur and dur - pos <= 15:
+        upcoming = {"label": CUR["next"]["label"], "in": max(0, dur - pos)}
+    return {"ok": True, "playing": True, "next": upcoming, "busy": CUR["busy"], "id": CUR["id"], "name": CUR["name"],
             "sub": CUR["sub"], "state": state, "pos": pos, "dur": dur, "cast": CUR["id"] == "cast"}
 
 
@@ -199,21 +230,51 @@ def listing():
     data = mac("/api/list")
     for v in data["videos"]:
         v["resume"] = RESUME.get(v["id"], 0)
+        v["seen"] = RECENT.get(v["id"], 0)
     return data
+
+
+def prepare(vid):
+    info = mac("/api/prepare?" + urllib.parse.urlencode({"id": vid, "sub": "off" if CUR["sub"] == "off" else "auto"}))
+    return info if info["ok"] else None
+
+
+def track():
+    """One look at the player: keep the resume point, queue the next episode, notice when the TV moved on."""
+    state, pos, dur = position()
+    queued = CUR["queued"]
+    if queued and f"/m/{queued['id']}." in soap("GetPositionInfo"):
+        RESUME.pop(CUR["id"], None)              # the TV only moves on after the end
+        if CUR["cancelled"]:
+            soap("Stop")
+            CUR["id"] = None
+        else:
+            started(queued["id"], queued["info"])
+        return
+    if state in ("PLAYING", "PAUSED_PLAYBACK"):
+        CUR["stopped"] = 0
+        CUR["left"] = dur - pos if dur else None
+        save_resume(CUR["id"], pos, dur)
+        if CUR["next"] and not queued and not CUR["cancelled"] and dur and dur - pos <= 9:
+            info = prepare(CUR["next"]["id"])
+            if info:
+                url, didl = media(info)
+                soap("SetNextAVTransportURI", f"<NextURI>{escape(url)}</NextURI><NextURIMetaData>{escape(didl)}</NextURIMetaData>")
+                CUR["queued"] = {"id": CUR["next"]["id"], "info": info}
+        return
+    CUR["stopped"] += 1
+    if CUR["stopped"] >= 3:                      # stopped from the TV remote, or finished
+        follow = CUR["next"] if not queued and not CUR["cancelled"] and CUR["left"] is not None and CUR["left"] <= 5 else None
+        CUR["id"] = None
+        if follow:                               # it ended before it could be queued
+            play(follow["id"], "off" if CUR["sub"] == "off" else "auto", 0)
 
 
 def tracker():
     while True:
-        time.sleep(5)
+        time.sleep(3)
         try:
             if CUR["id"] and not CUR["busy"]:
-                state, pos, dur = position()
-                if state in ("PLAYING", "PAUSED_PLAYBACK"):
-                    CUR["stopped"] = 0
-                    save_resume(CUR["id"], pos, dur)
-                else:
-                    CUR["stopped"] += 1
-                    if CUR["stopped"] >= 3:  # stopped from the TV remote, or finished
-                        CUR["id"] = None
+                track()
         except Exception:
             pass
