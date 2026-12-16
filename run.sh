@@ -8,7 +8,13 @@ cd "$HOME/tv" || exit 1
 # the Mac (the server writes its address to mac.ip). Only failures are logged.
 # The file heartbeat.off switches it off, for comparison tests.
 heartbeat() {
+  last=$(date +%s)
+  echo "[$(date '+%d %b %H:%M:%S')] heartbeat started" >> heartbeat.log
   while true; do
+    # a round takes about 20 s; a much longer one means the phone froze this loop, so say for how long
+    now=$(date +%s)
+    [ $((now - last)) -gt 45 ] && echo "[$(date '+%d %b %H:%M:%S')] heartbeat stalled: $((now - last)) s since the last round" >> heartbeat.log
+    last=$now
     [ -e heartbeat.off ] && { sleep 20; continue; }
     for host in 192.168.1.254 $(cat mac.ip 2>/dev/null); do
       ping -c1 -W1 "$host" >/dev/null 2>&1 || echo "[$(date '+%d %b %H:%M:%S')] no answer from $host" >> heartbeat.log

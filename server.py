@@ -79,14 +79,20 @@ def jget(url, timeout=1.5):
     return data
 
 
+POWER = {"state": None}     # the last answer of power_state (the watchdog asks every 2 s); keys go by it
+STALE_KEY = 1.0             # a key that has waited longer than this is dropped, not sent late
+CONNECT_TIMEOUT = 3
+
+
 def power_state():
     try:
-        return jget(f"http://{TV_IP}:8001/api/v2/")["device"].get("PowerState", "?")
+        POWER["state"] = jget(f"http://{TV_IP}:8001/api/v2/")["device"].get("PowerState", "?")
     except Exception:
-        return "unreachable"
+        POWER["state"] = "unreachable"
+    return POWER["state"]
 
 
-def upnp(action, extra=""):
+def upnp(action, extra="", timeout=4):
     """Exact volume/mute via the TV's DLNA RenderingControl (port 9197)."""
     ns = "urn:schemas-upnp-org:service:RenderingControl:1"
     body = (f'<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
@@ -96,7 +102,7 @@ def upnp(action, extra=""):
     req = urllib.request.Request(
         f"http://{TV_IP}:9197/upnp/control/RenderingControl1", data=body.encode(),
         headers={"Content-Type": 'text/xml; charset="utf-8"', "SOAPAction": f'"{ns}#{action}"'})
-    reply = urllib.request.urlopen(req, timeout=4).read().decode()
+    reply = urllib.request.urlopen(req, timeout=timeout).read().decode()
     TV_SEEN["at"] = time.time()
     return reply
 
@@ -104,18 +110,20 @@ def upnp(action, extra=""):
 LAST_VOL = {"at": 0.0, "volume": 0}
 
 
-def get_state():
+def get_state(timeout=4):
     try:
-        volume = int(re.search(r"CurrentVolume>(\d+)", upnp("GetVolume")).group(1))
+        volume = int(re.search(r"CurrentVolume>(\d+)", upnp("GetVolume", timeout=timeout)).group(1))
         LAST_VOL.update(at=time.time(), volume=volume)
-        return True, {"volume": volume, "muted": re.search(r"CurrentMute>(\d)", upnp("GetMute")).group(1) == "1"}
+        return True, {"volume": volume, "muted": re.search(r"CurrentMute>(\d)", upnp("GetMute", timeout=timeout)).group(1) == "1"}
     except Exception as e:
         return False, f"{type(e).__name__}: {e}"
 
 
 def at_volume_limit():
+    if POWER["state"] != "on":
+        return False    # the key itself is refused with "tv not on"
     if time.time() - LAST_VOL["at"] > 3:
-        get_state()     # TV not answering: the old value stands and the key reports the real error
+        get_state(timeout=1)     # TV not answering: the old value stands and the key reports the real error
     return LAST_VOL["volume"] >= cap_now()
 
 
@@ -718,7 +726,7 @@ class TV:
 
     def _open(self):
         self.tv = SamsungTVWS(host=TV_IP, port=8002, token_file=TOKEN_FILE,
-                              timeout=5, key_press_delay=0, name=CLIENT_NAME)
+                              timeout=CONNECT_TIMEOUT, key_press_delay=0, name=CLIENT_NAME)
         self.tv.open()
 
     def _close(self):
@@ -730,18 +738,33 @@ class TV:
         self.tv = None
 
     def call(self, fn):
-        with self.lock:
-            err = "unknown"
-            for _ in (1, 2):
+        """One try on the open socket, or one new connection; never a queue behind a TV that is not there."""
+        if POWER["state"] != "on":
+            return False, "tv not on"
+        asked = time.time()
+        if not self.lock.acquire(timeout=STALE_KEY):
+            return False, "dropped: waited over 1 s for the TV"
+        try:
+            reused = self.tv is not None
+            try:
+                if not reused:
+                    self._open()
+                fn(self.tv)
+                return True, "ok"
+            except Exception as e:  # stale socket, TV off, etc.
+                self._close()
+                err = f"{type(e).__name__}: {e}"
+            if reused and time.time() - asked <= STALE_KEY:    # reconnect once, while the key is still fresh
                 try:
-                    if self.tv is None:
-                        self._open()
+                    self._open()
                     fn(self.tv)
                     return True, "ok"
-                except Exception as e:  # stale socket, TV off, etc.
+                except Exception as e:
                     self._close()
                     err = f"{type(e).__name__}: {e}"
             return False, err
+        finally:
+            self.lock.release()
 
     def watchdog(self):
         """Drop the socket whenever the TV leaves the 'on' state so a power
