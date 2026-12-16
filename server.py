@@ -946,7 +946,7 @@ body{margin:0 auto;background:radial-gradient(1200px 600px at 50% -10%,#1a2340 0
 .dot.on{background:var(--ok);box-shadow:0 0 0 4px #3ecf8e22}.dot.standby{background:#f5a524}.dot.bad{background:#e5484d}
 .sub{color:var(--dim);font-size:13px;margin-top:4px}
 button{font:inherit;color:var(--txt);border:0;border-radius:14px;background:var(--card2);padding:14px 0;touch-action:manipulation;transition:transform .06s,background .15s}
-button:active{transform:scale(.95);background:var(--blue)}
+button:active{transform:scale(.95);background:var(--blue)}button:disabled{opacity:.35}
 .blue{background:var(--blue);font-weight:600}
 .off{background:var(--redbg);color:var(--red);font-weight:600}
 .row{display:grid;gap:8px;margin-top:8px}.c2{grid-template-columns:repeat(2,1fr)}.c3{grid-template-columns:repeat(3,1fr)}
@@ -1073,7 +1073,7 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
 
 <div class=sec>Send to TV</div>
 <div class=card>
- <div class=line><input type=url id=yt placeholder="YouTube link"><button id=ytpaste>Paste &amp; play</button><button id=ytgo>Play</button></div>
+ <div class=line><input type=url id=yt placeholder="Paste a link"><button id=ytpaste>Paste &amp; play</button><button id=ytgo>Play</button></div>
  <div class=line><input type=text id=tx placeholder="Type into a TV search box"><button id=txgo>Send</button></div>
 </div>
 
@@ -1245,7 +1245,7 @@ async function post(url,body){
     if(j.ok)clearWork();say(j.msg,!j.ok,2500);return j.ok}catch(e){say('Server offline',true)}
 }
 const APPK=['youtube','netflix','prime','disney'];let rows=[];
-const playLink=async()=>{if($('yt').value&&await post('/youtube',$('yt').value))$('yt').value=''};
+const playLink=async()=>{if($('yt').value)say('Opening the link\\u2026',false,120000);if($('yt').value&&await post('/cast',$('yt').value))$('yt').value=''};
 $('ytgo').onclick=playLink;
 $('ytpaste').onclick=async()=>{  // the clipboard is only readable on a secure page; otherwise paste by hand
   try{$('yt').value=(await navigator.clipboard.readText()).trim();await playLink()}
@@ -1321,10 +1321,12 @@ async function mvLoad(){
 async function mvPoll(){
   try{const j=await (await fetch('/movie/status')).json();mvSt=j;playing=!!j.playing;
     $('mvnow').hidden=!playing;$('mvhead').hidden=$('mvstart').hidden=playing;$('movrow').hidden=!playing;$('navrow').hidden=playing;
-    if(!playing)return;
+    if(!playing){$('mvs').parentNode.hidden=false;return}
     const left=Math.max(0,j.dur-j.pos),end=new Date(Date.now()+left*1000);
-    $('mvt').textContent=scene(j.name).title;
-    $('mvtime').textContent=hms(j.pos)+' / '+hms(j.dur)+' · '+hms(left)+' left · ends at '+String(end.getHours()).padStart(2,'0')+':'+String(end.getMinutes()).padStart(2,'0');
+    $('mvt').textContent=j.cast?j.name:scene(j.name).title;
+    $('mvtime').textContent=!j.dur?hms(j.pos):hms(j.pos)+' / '+hms(j.dur)+' · '+hms(left)+' left · ends at '+String(end.getHours()).padStart(2,'0')+':'+String(end.getMinutes()).padStart(2,'0');
+    $('mvs').parentNode.hidden=!!j.cast;$('mvpos').hidden=!j.dur;
+    $('mvb').disabled=$('mvfw').disabled=!j.dur;   // a cast still being prepared cannot seek
     if(!mvDrag){$('mvpos').max=j.dur||100;$('mvpos').value=j.pos}
     $('mvpp').textContent=j.state==='PAUSED_PLAYBACK'?'Play':'Pause';
   }catch(e){}
@@ -1353,6 +1355,27 @@ def play_movie(req):
         finally:
             movie_ctl.CUR["busy"] = False
     return movie_ctl.play(req.get("id"), req.get("sub") or "auto", 0 if req.get("restart") else None)
+
+
+def cast_link(link):
+    """DLNA through the Mac first; YouTube links can still go to the YouTube app if that fails."""
+    if power_state() != "on":
+        movie_ctl.CUR["busy"] = True
+        try:
+            if not wake(app=None) and power_state() != "on":
+                return False, "the TV did not turn on"
+        finally:
+            movie_ctl.CUR["busy"] = False
+    try:
+        ok, msg = movie_ctl.cast(link)
+    except Exception as e:
+        ok, msg = False, str(e)
+    if not ok and re.search(r"(youtube\.com|youtu\.be)/", link):
+        why = msg
+        ok, msg = cast_youtube(link)
+        if ok:
+            msg = f"opened in the YouTube app instead ({str(why)[:60]})"
+    return ok, msg
 
 
 def state_payload():
@@ -1580,12 +1603,14 @@ class Handler(BaseHTTPRequestHandler):
                     ok, msg = True, "unmuted" if st["muted"] else "muted"
                 else:
                     ok, msg = False, "tv not reachable"
-            elif parts in (["youtube"], ["text"], ["config"]):
+            elif parts in (["youtube"], ["text"], ["config"], ["cast"]):
                 if not size:
                     return self._json(400, {"ok": False, "msg": "nothing sent"})
                 body = raw.decode("utf-8", "replace")
                 if parts == ["youtube"]:
                     ok, msg = cast_youtube(body.strip())
+                elif parts == ["cast"]:
+                    ok, msg = cast_link(body.strip())
                 elif parts == ["text"]:
                     ok, msg = send_text(body)
                 else:

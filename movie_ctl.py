@@ -20,10 +20,10 @@ def hello(ip, port):
     HOST.update(base=f"http://{ip}:{int(port)}", seen=time.time())
 
 
-def mac(path):
+def mac(path, body=None, timeout=60):
     if not HOST["base"] or time.time() - HOST["seen"] > 70:
         raise RuntimeError("the Mac is not sharing movies (open Start Movie Sharing on it)")
-    with urllib.request.urlopen(HOST["base"] + path, timeout=60) as r:
+    with urllib.request.urlopen(HOST["base"] + path, data=body, timeout=timeout) as r:
         return json.load(r)
 
 
@@ -61,6 +61,8 @@ def seek(sec):
 
 
 def save_resume(vid, pos, dur):
+    if vid == "cast":
+        return
     if dur and pos > dur * 0.95:
         RESUME.pop(vid, None)
     elif pos > 30:
@@ -119,6 +121,51 @@ def play(vid, sub="auto", start=None):
             CUR["busy"] = False
 
 
+def cast(link):
+    """Play a web link: the Mac turns it into something the TV takes. The TV must already be on."""
+    with LOCK:
+        if CUR["id"]:
+            try:
+                _state, pos, dur = position()
+                save_resume(CUR["id"], pos, dur)
+            except Exception:
+                pass
+        info = mac("/api/resolve", link.encode(), timeout=240)
+        if not info["ok"]:
+            return False, info.get("msg", "the Mac could not read that link")
+        CUR.update(busy=True, stopped=0)
+        try:
+            url = HOST["base"] + info["path"]
+            item = "videoItem" if info["kind"] == "video" else "audioItem.musicTrack"
+            didl = ('<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" '
+                    f'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="-1" restricted="1"><dc:title>{escape(info["name"])}</dc:title>'
+                    f'<upnp:class>object.item.{item}</upnp:class>'
+                    f'<res protocolInfo="http-get:*:{info["mime"]}:DLNA.ORG_OP=01">{escape(url)}</res></item></DIDL-Lite>')
+            try:
+                soap("Stop")
+            except Exception:
+                pass
+            for attempt in range(4):  # the player sometimes refuses the first try, e.g. while an app is closing
+                try:
+                    soap("SetAVTransportURI", f"<CurrentURI>{escape(url)}</CurrentURI><CurrentURIMetaData>{escape(didl)}</CurrentURIMetaData>")
+                    soap("Play", "<Speed>1</Speed>")
+                    break
+                except Exception:
+                    if attempt == 3:
+                        raise
+                    time.sleep(3)
+            CUR.update(id="cast", name=info["name"], sub="off")
+            for _ in range(20):
+                time.sleep(1)
+                state, pos, _dur = position()
+                if state == "PLAYING" and pos >= 1:
+                    return True, "playing " + info["name"][:40]
+            CUR["id"] = None
+            return False, "the TV did not start it"
+        finally:
+            CUR["busy"] = False
+
+
 def control(action, arg=None):
     if action in ("pause", "stop"):
         if action == "stop" and CUR["id"]:
@@ -145,7 +192,7 @@ def status():
         return {"ok": True, "playing": False, "busy": CUR["busy"]}
     state, pos, dur = position()
     return {"ok": True, "playing": True, "busy": CUR["busy"], "id": CUR["id"], "name": CUR["name"],
-            "sub": CUR["sub"], "state": state, "pos": pos, "dur": dur}
+            "sub": CUR["sub"], "state": state, "pos": pos, "dur": dur, "cast": CUR["id"] == "cast"}
 
 
 def listing():

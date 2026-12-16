@@ -5,6 +5,7 @@
 The TV may read videos and subtitles; the phone remote may list and prepare them."""
 import glob, hashlib, json, os, re, subprocess, sys, threading, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import cast_resolve
 
 
 class QuietServer(ThreadingHTTPServer):
@@ -146,6 +147,16 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def do_POST(self):
+        if self.path == "/api/resolve" and self.client_address[0] in (PHONE_IP, "127.0.0.1"):
+            size = int(self.headers.get("Content-Length") or 0)
+            if not 0 < size <= 2100:
+                self.close_connection = True
+                return self.reply(400, {"ok": False, "msg": "bad link"})
+            try:
+                return self.reply(200, cast_resolve.resolve(self.rfile.read(size).decode().strip()))
+            except Exception as e:
+                print("resolve error", type(e).__name__, flush=True)
+                return self.reply(200, {"ok": False, "msg": f"{type(e).__name__} while reading that link"})
         if self.client_address[0] != "127.0.0.1" or self.path != "/api/add":
             return self.reply(403, {"ok": False})
         path = os.path.realpath(self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode())
@@ -182,6 +193,10 @@ class H(BaseHTTPRequestHandler):
                                             "path": f"/m/{vid(path)}{ext}", "mime": VIDEO_EXT[ext],
                                             "sub": sub[0] if sub else "off", "sub_path": f"/s/{srt}" if srt else None})
             elif who in (TV_IP, "127.0.0.1"):
+                cast = cast_resolve.file_for(url.path)
+                if cast:
+                    kind = {".m3u8": "application/vnd.apple.mpegurl", ".ts": "video/mp2t", ".mp3": "audio/mpeg"}
+                    return self.send_file(cast, kind[os.path.splitext(cast)[1]], None)
                 m = re.fullmatch(r"/m/([0-9a-f]{12})\.\w+", url.path)
                 if m and m[1] in videos():
                     stream = playable(videos()[m[1]])[0]
