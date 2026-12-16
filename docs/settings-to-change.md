@@ -1,17 +1,26 @@
-# Source-fix settings (nothing here has been changed by this task)
+# Source-fix settings
 
-The round 2 decisions ask for "the four source-fix settings" without naming them. This is my reading: the four
-TV or app settings that remove a cause the server otherwise has to work around. **Confirm or correct the list.**
+Nothing on the TV was changed. Menu paths are es_MX; MENU is the Settings window that KEY_MENU opens.
+Values read on 2026-12-16 unless noted.
 
-| # | Setting | Menu path (es_MX) | Wanted | Now |
-|---|---------|-------------------|--------|-----|
-| 1 | Autorun Samsung TV Plus | MENU > General > Funciones Smart > Ejecución automática de Samsung TV Plus | off | off (owner confirmed by photo earlier; not re-read) |
-| 2 | Autorun last app | MENU > General > Funciones Smart > Ejecución de la última aplicación | off | off (same) |
-| 3 | Autorun Smart Hub | MENU > General > Funciones Smart > Ejecución automática de Smart Hub | on | on (same) |
-| 4 | YouTube autoplay / previews | In the YouTube app: gear at the bottom of the left rail, then the autoplay or previews entry | owner decides | on |
+| # | Setting | Path | Value now | Wanted |
+|---|---------|------|-----------|--------|
+| 1 | Auto power off | MENU > General > Ahorro de energía > Apagado autom. | **4 horas** | Off, or the longest option. At 4 h the TV can switch off during a long evening with no remote input |
+| 2a | Autorun Smart Hub | MENU > General > Funciones Smart > Ejecución automática de Smart Hub | on | on |
+| 2b | Autorun last app | MENU > General > Funciones Smart > Ejecución de la última aplicación | off | off |
+| 2c | Autorun Samsung TV Plus | MENU > General > Funciones Smart > Ejecución automática de Samsung TV Plus | off | off |
+| 3 | Firmware auto update | MENU > Soporte técnico > Actualización de software > Actualización automática | not read | propose off: every key sequence was calibrated on firmware 2310. Owner decides |
+| 4 | Quick-setting tiles | Smart Hub bar > Config. > UP | Subtítulo, Temporizador (positions below) | backup route only, no change |
 
-Notes
-- Rows 1-3 are already as wanted. Firmware updates are reported to revert them, so re-check after an update.
-- The path for row 4 is **not verified**: that screen has not been opened on this TV. It will be read and
-  photographed before anything is changed.
-- MENU means the Settings window that KEY_MENU opens.
+Because 2a-2c are right, the server's power-on guard is now only a fallback and is off by default.
+Firmware updates are reported to revert autorun settings; re-check after one.
+
+## Quick-setting tiles (backup route for captions and sleep)
+Left to right: e-Manual, Wi-Fi, Modo de Imagen, Modo Sonido, Salida del sonido, Modo Juego, **Subtítulo (7th)**,
+**Temporizador (8th)**, Cuidado del dispositivo, Todos los ajustes. Recorded in docs/menus_raw.md; not re-checked
+today. No server routine uses them.
+
+## YouTube app (rail > Configuración)
+- Reproducción automática del siguiente video: **Desactivado** already; nothing to change. The setting follows the
+  signed-in account. Photo: docs/photos/youtube_autoplay_off.jpg (not in git).
+- Vistas previas (previews while browsing): Activado. Not part of the request.

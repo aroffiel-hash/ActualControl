@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """BUILD-TIME ONLY: show that KEY_MENU from Gallery opens the same Settings window, and KEY_SLEEP the same
-timer list, by photo. Sends no OK and changes no setting. On a pass it sets gallery.on on the phone
-(redeploy to load it). Takes over the TV for about a minute and then reopens the app that was in front."""
+timer list, by photo. Sends no OK and changes no setting. It changes nothing on the phone.
+The route stays off even on a pass: see the note on OVER_GALLERY in server.py. Takes over the TV for about a minute and then reopens the app that was in front."""
 import os, subprocess, sys, time, urllib.request, json
 import eyes
 

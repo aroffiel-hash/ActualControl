@@ -27,3 +27,6 @@
 Home bar, left to right: Config., Origen, Buscar, Apps, Inicio, ad tile, Samsung TV Plus, TV en vivo (Aire), MUBI, Spotify, HBO Max, Prime Video, Disney+, Netflix, YouTube, Tubi, ViX, Claro video, Pluto TV, Apple TV.
 
 Which of the two HBO Max ids belongs to which tile is not confirmed.
+
+MUBI, ViX and Claro video: no id in the public Tizen lists was answered by this TV, so they are left out of the
+app grid (2026-12-16).

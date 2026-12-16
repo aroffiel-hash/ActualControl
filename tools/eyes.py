@@ -10,10 +10,11 @@ SSH_OPTS = ["-P", "18022", "-i", KEY, "-o", "BatchMode=yes", "-o", "StrictHostKe
 PHONE = "u0_a209@127.0.0.1"
 # Screen area in the frame scaled to 1600 px wide: (x, y, width, height). The phone lies sideways.
 # Redo this if the phone or TV is moved.
-SCREEN = (560, 565, 630, 1105)
+SCREEN = (588, 295, 638, 1171)
 # Every still comes out as a W x H frame in the coordinates the checks use (fitted once on this backend).
 W, H = 1140, 660
 FRAME = "scale=1231:698,crop=1140:660:47:24"
+WARP = "perspective=x0=-14.1:y0=-29.0:x1=1129.2:y1=8.5:x2=-30.0:y2=686.3:x3=1124.2:y3=672.4:sense=source"   # the phone sees the screen at a slight angle
 
 
 def grab(out, frame=None, screen=None):
@@ -32,7 +33,7 @@ def grab(out, frame=None, screen=None):
         subprocess.run(["scp", "-q", *SSH_OPTS, f"{PHONE}:cap/eye.jpg", raw], check=True, timeout=60)
         x, y, w, h = screen or SCREEN
         subprocess.run(["/opt/homebrew/bin/ffmpeg", "-v", "error", "-y", "-i", raw, "-vf",
-                        f"scale=1600:-1,crop={w}:{h}:{x}:{y},transpose=2,{frame or FRAME}", "-q:v", "2", out],
+                        f"scale=1600:-1,crop={w}:{h}:{x}:{y},transpose=2,{frame or FRAME + ',' + WARP}", "-q:v", "2", out],
                        check=True, timeout=60)
 
 
@@ -226,6 +227,23 @@ def sound_list(frame, index):
 CHECKS["sound_row"] = sound_row
 CHECKS["sound_value"] = sound_value
 CHECKS["sound_list"] = sound_list
+
+
+# General page: seven rows at the Sound page's spacing. Used to open a submenu for reading; the rows below the
+# seventh (Reiniciar) are off screen and never approved.
+GENERAL_TITLE = (300, 118, 425, 168)
+GENERAL_ROWS = [((315, 183 + 47 * i, 620, 208 + 47 * i), (650, 185 + 47 * i, 780, 208 + 47 * i)) for i in range(7)]
+
+
+def general_row(frame, index):
+    at = locate(frame, "general", GENERAL_TITLE)
+    if not at or not 0 <= index < 7:
+        return "fail"
+    bar = (293 - 2 * index, 176 + 47 * index, 804, 222 + 47 * index)     # fitted to the bar, which the camera tilts
+    return judge_rows(frame, at, GENERAL_ROWS, index, bar, blank_area=[(660, 200, 780, 350)])
+
+
+CHECKS["general_row"] = general_row
 
 
 # Picture mode popup (KEY_PMODE). Items 0-3 sit at fixed places; the list scrolls for FILMMAKER, which is

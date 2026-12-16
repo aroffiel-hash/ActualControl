@@ -180,7 +180,7 @@ def set_volume(n):
 
 CONFIG_FILE = os.path.join(HERE, "config.json")
 CONFIG = {"cap": 100, "night_cap": 100, "night_from": "22:00", "night_to": "07:00",
-          "app_volume": {}, "schedules": [], "apps": [], "next_episode": True}
+          "app_volume": {}, "schedules": [], "apps": [], "next_episode": True, "power_guard": False}
 try:
     with open(CONFIG_FILE) as f:
         CONFIG.update(json.load(f))
@@ -247,6 +247,9 @@ def update_config(new):
                 raise ValueError("bad schedule")
             rows.append({"time": clock(r["time"]), "action": r["action"], "days": r["days"]})
         out["schedules"] = rows
+    if "power_guard" in new:
+        out["power_guard"] = bool(new["power_guard"])
+        GUARD["on"] = out["power_guard"]
     if "next_episode" in new:
         out["next_episode"] = bool(new["next_episode"])
     CONFIG.update(out)
@@ -425,8 +428,10 @@ def now_poller():
 
 # ---------- Power-on guard: whenever the TV turns on (remote, SmartThings, anything),
 # open DEFAULT_WAKE_APP if no known app is in front (it would otherwise land on Samsung TV Plus).
+# A fallback, off by default: the TV's own autorun settings are set so that it no longer lands there
+# (docs/settings-to-change.md). Turn it on again if a firmware update brings TV Plus back.
 
-GUARD = {"on": True}
+GUARD = {"on": CONFIG["power_guard"]}
 
 
 def power_guard():
@@ -696,8 +701,8 @@ def settle(key):
     return False, f"{apps()[key][0]} is not back in front"
 
 
-# Set once tools/verify_gallery.py has shown that the menus open the same way from Gallery. Until then the
-# keys go to whatever app is in front, as before.
+# Off: the menus do open the same way from Gallery, but Gallery can raise its own "set a PIN" prompt, and a
+# routine's OK would then press Continuar. Do not create gallery.on. Keys go to the app in front.
 OVER_GALLERY = os.path.exists(os.path.join(HERE, "gallery.on"))
 
 
@@ -1274,7 +1279,7 @@ function show(j){
   $('pwr').textContent=j.waking?'Waking...':on?'TV on':'TV '+(j.power==='standby'?'off':j.power);
   $('now').textContent=on?(j.app?'Now on: '+j.app:playing?'Now on: movie from the Mac':'Home screen'):'';
   $('poff').hidden=!on;$('offbox').hidden=on;$('onbox').hidden=!on;$('keys').hidden=!on;
-  $('willopen').textContent=j.guard?'Opens YouTube':'Opens the last screen';
+  $('willopen').textContent='Opens YouTube';
   all('.app',a=>{const n=a.dataset.a===j.app_key;a.classList.toggle('now',on&&n);
     a.classList.toggle('bg',on&&!n&&(j.running_keys||[]).includes(a.dataset.a))});
   if(j.ok){if(!dragging){vol.value=j.volume;$('volnum').textContent=j.volume}mu.checked=j.muted}
@@ -1734,7 +1739,7 @@ class Handler(BaseHTTPRequestHandler):
             elif len(parts) == 3 and parts[0] == "gate" and parts[1].isdigit() and parts[2] in ("ok", "no"):
                 ok, msg = gate_answer(int(parts[1]), parts[2] == "ok")
             elif len(parts) == 2 and parts[0] == "guard" and parts[1] in ("on", "off"):
-                GUARD["on"] = parts[1] == "on"
+                update_config({"power_guard": parts[1] == "on"})
                 ok, msg = True, "guard " + parts[1]
             elif len(parts) == 2 and parts[0] == "mute" and parts[1] in ("on", "off"):
                 set_mute(parts[1] == "on")
