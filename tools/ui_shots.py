@@ -22,12 +22,14 @@ FILM = {"id": "abc", "name": "Paper.Tiger.2026.1080p.WEB-DL.DDP5.1.H264-GRP",
         "subs": [{"id": "e3", "label": "eng English SDH"}], "resume": 1410, "seen": 2}
 EP = {"id": "ep2", "name": "Test.Show.S01E02.1080p", "subs": [], "resume": 750, "seen": 1, "show": "Test Show", "season": 1, "episode": 2, "label": "S01E02"}
 LIST = {"ok": True, "videos": [FILM, EP]}
+BROKEN = {"ok": True, "videos": [{**FILM, "incomplete": 23}, EP]}
 IDLE = {"ok": True, "playing": False}
 STATES = {
     "tv_off": ({**ON, "ok": False, "power": "standby", "app": None, "app_key": None, "running": [], "running_keys": [], "preset": None, "sleep_set": 0}, LIST, IDLE, ""),
     "tv_on": (ON, LIST, IDLE, ""),
     "movie": ({**ON, "app": None, "app_key": None, "running": [], "running_keys": [], "sleep_tv": False, "sleep_left": 3300},
               LIST, {"ok": True, "playing": True, "id": "abc", "name": FILM["name"], "state": "PLAYING", "pos": 1410, "dur": 6840, "sub": "e3", "next": {"label": "S01E03", "in": 9}}, ""),
+    "incomplete": (ON, BROKEN, IDLE, ""),
     "mac_off": ({**ON, "mac": False}, {"ok": False, "msg": "the Mac is not sharing movies"}, IDLE, ""),
     "preset_running": (ON, LIST, IDLE, "document.querySelector('[data-p=\"/preset/night\"]').click()"),
     "error": (ON, LIST, IDLE, "document.querySelector('[data-p=\"/preset/sports\"]').click()"),

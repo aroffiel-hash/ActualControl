@@ -10,7 +10,7 @@
    - Audio: AAC LC, 5.1, 48 kHz, 384 kb/s
    - **The file is incomplete**: 425 of 1855 MiB blocks are all zeros, and decoding first fails at 17.4 s.
      Nothing about its codecs is at fault, and converting cannot restore the missing parts. Use it as the
-     damaged-file case: the server should say the file is incomplete instead of playing it until it freezes.
+     damaged-file case: built, the remote marks it incomplete and will not play it.
 2. HEVC 10-bit (to be made)
 3. AV1 (to be made)
 

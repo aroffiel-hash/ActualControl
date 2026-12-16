@@ -77,6 +77,57 @@ def probe(path):
     return PROBES[key]
 
 
+HOLES_FILE, HOLES_LOCK = os.path.join(CACHE, "holes.json"), threading.Lock()
+try:
+    HOLES = json.load(open(HOLES_FILE))        # path -> [mtime, percent of the file that is blank]
+except (OSError, ValueError):
+    HOLES = {}
+
+
+def blank_percent(path):
+    """Percent of 1 MB blocks that are all zeros: the gaps an unfinished download leaves."""
+    zero, blank, total = bytes(1 << 20), 0, 0
+    with open(path, "rb") as f:
+        while block := f.read(1 << 20):
+            total += 1
+            blank += block == zero[:len(block)]
+    return 100 * blank / total if total else 0
+
+
+def incomplete(path, scan=True):
+    """The blank percent if the file is over 1% blank, 0 if it is fine, None if not looked at yet."""
+    with HOLES_LOCK:       # one scan at a time
+        mtime = os.path.getmtime(path)
+        known = HOLES.get(path)
+        if not known or known[0] != mtime:
+            if not scan:
+                return None
+            HOLES[path] = known = [mtime, blank_percent(path)]
+            os.makedirs(CACHE, exist_ok=True)
+            with open(HOLES_FILE + ".tmp", "w") as f:
+                json.dump(HOLES, f)
+            os.replace(HOLES_FILE + ".tmp", HOLES_FILE)
+    return max(1, round(known[1])) if known[1] > 1 else 0
+
+
+def scanner():
+    while True:       # look at new and changed files before anyone presses Play
+        for path in list(videos().values()):
+            try:
+                incomplete(path)
+            except OSError:
+                pass
+        time.sleep(60)
+
+
+def known_incomplete(path):
+    """Never waits for a scan in progress, so that listing stays quick."""
+    known = HOLES.get(path)
+    if not known or known[0] != os.path.getmtime(path):
+        return None
+    return max(1, round(known[1])) if known[1] > 1 else 0
+
+
 def subtitles(path):
     """[(id, label, language, source)] : embedded text tracks, then .srt files next to the video."""
     subs = []
@@ -205,9 +256,13 @@ class H(BaseHTTPRequestHandler):
                     items = sorted(all_.items(), key=lambda kv: -os.path.getmtime(kv[1]))
                     return self.reply(200, {"ok": True, "videos": [
                         {"id": i, "name": os.path.splitext(os.path.basename(p))[0][-90:],
-                         "subs": [{"id": s[0], "label": s[1]} for s in subtitles(p)], **(episode(p) or {})} for i, p in items]})
+                         "subs": [{"id": s[0], "label": s[1]} for s in subtitles(p)], "incomplete": known_incomplete(p),
+                         **(episode(p) or {})} for i, p in items]})
                 path = all_.get(q.get("id"))
                 if url.path == "/api/prepare" and path:
+                    blank = incomplete(path)
+                    if blank:
+                        return self.reply(200, {"ok": False, "msg": f"this file is incomplete ({blank}% of it is blank)"})
                     stream, waiting = playable(path)
                     if waiting:
                         return self.reply(200, {"ok": False, "msg": waiting})
@@ -308,5 +363,6 @@ if __name__ == "__main__":
         sys.exit(0 if r["ok"] else 1)
     server = QuietServer(("0.0.0.0", PORT), H)
     threading.Thread(target=hello, daemon=True).start()
+    threading.Thread(target=scanner, daemon=True).start()
     print("Movie sharing is on. Keep this window open; close it to stop sharing.", flush=True)
     server.serve_forever()

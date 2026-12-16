@@ -1521,6 +1521,9 @@ function mvSubs(){
   $('mvtitle').textContent=s.title;
   $('mvinfo').textContent=[s.res,s.audio,en&&('English'+(/SDH/i.test(en.label)?' SDH':''))].filter(Boolean).join(' · ');
   $('mvplay').textContent=v.resume>30?'▶ Resume '+hms(v.resume):'▶ Play';
+  $('mvplay').disabled=$('mvzero').disabled=!!v.incomplete;
+  if(v.incomplete){$('mvtitle').textContent=s.title+' · incomplete file ('+v.incomplete+'% blank)';$('mvtitle').hidden=false}
+  else $('mvtitle').hidden=mvList.length>1;
 }
 function mvShare(ok,msg){
   $('mvpick').hidden=!ok;
@@ -1533,6 +1536,7 @@ function drawContinue(){
   const head=document.createElement('div');head.className='sub';head.textContent='Continue watching';box.append(head);
   list.forEach(v=>{const b=document.createElement('button');b.className='cont';
     b.textContent=(v.show?v.label+' · '+v.show:scene(v.name).title)+' · '+hms(v.resume);
+    if(v.incomplete){b.disabled=true;b.textContent+=' · incomplete file'}
     b.onclick=()=>{say('starting\u2026',false,8000);post('/movie/play',JSON.stringify({id:v.id,sub:'auto'})).then(mvPoll)};box.append(b)});
 }
 async function mvLoad(){
