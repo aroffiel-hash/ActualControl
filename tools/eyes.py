@@ -16,7 +16,7 @@ W, H = 1140, 660
 FRAME = "scale=1231:698,crop=1140:660:47:24"
 
 
-def grab(out):
+def grab(out, frame=None, screen=None):
     subprocess.run(["adb", "forward", "tcp:18022", "tcp:8022"], check=True, capture_output=True)
     for attempt in range(3):  # Huawei tends to freeze Termux:API between shots; restarting it clears that
         subprocess.run(["adb", "shell", "am", "force-stop", "com.termux.api"], check=True, timeout=20)
@@ -30,9 +30,9 @@ def grab(out):
     with tempfile.TemporaryDirectory() as tmp:
         raw = os.path.join(tmp, "raw.jpg")
         subprocess.run(["scp", "-q", *SSH_OPTS, f"{PHONE}:cap/eye.jpg", raw], check=True, timeout=60)
-        x, y, w, h = SCREEN
+        x, y, w, h = screen or SCREEN
         subprocess.run(["/opt/homebrew/bin/ffmpeg", "-v", "error", "-y", "-i", raw, "-vf",
-                        f"scale=1600:-1,crop={w}:{h}:{x}:{y},transpose=2,{FRAME}", "-q:v", "2", out],
+                        f"scale=1600:-1,crop={w}:{h}:{x}:{y},transpose=2,{frame or FRAME}", "-q:v", "2", out],
                        check=True, timeout=60)
 
 
@@ -228,6 +228,27 @@ def picture_list(frame, index):
 
 
 CHECKS["picture_list"] = picture_list
+
+
+# The Apps tile on the Smart Hub bar, focused (cataloguing). OK on it only opens the Apps screen.
+APPS_HEADING = (254, 385, 466, 406)
+
+
+def apps_tile(frame, _index):
+    at = locate(frame, "apps", APPS_HEADING)
+    if not at:
+        return "fail"
+    m = lambda b: moved(b, at)
+    if saturated(frame, [m((700, 100, 1000, 220)), m((246, 560, 254, 640))]) > 0.05:
+        return "unreadable"
+    white_tile = all(share(frame, m(b), lambda r, g, b_: min(r, g, b_) >= 225) > 0.95
+                     for b in [(150, 553, 232, 561), (147, 560, 160, 640), (222, 560, 235, 640)])
+    drawn = has_text(frame, m((170, 562, 212, 600))) and has_text(frame, m((166, 613, 214, 633)))
+    dark_sides = all(sum(reds(frame, m(b))) / len(reds(frame, m(b))) <= 194 for b in [(130, 560, 138, 640), (245, 560, 251, 640)])
+    return "pass" if white_tile and drawn and dark_sides else "fail"
+
+
+CHECKS["apps_tile"] = apps_tile
 
 
 class Approver:
