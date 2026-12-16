@@ -110,4 +110,23 @@ except OSError:
 check("monitor: silence about an app raises", silent, "raised")
 server.saw_sound(volume=30)
 check("our own volume change shows at once", server.seen_state()[1]["volume"], 30)
+
+
+class Slow:
+    def __init__(self, **kw):
+        pass
+
+    def open(self):
+        server.time.sleep(5)
+
+    def close(self):
+        pass
+
+
+server.SamsungTVWS = Slow
+server.POWER.update(state="on", said="on")
+server.tv.tv = None
+began = server.time.time()
+ok, msg = server.tv.key("KEY_MUTE")
+check("a connect that would take 5 s is given up after 3", (ok, 2.9 < server.time.time() - began < 3.5), (False, True))
 print(f"{sum(results)}/{len(results)} passed")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce 12:10: with the TV in standby, ask the phone to wake it and, while the wake loop runs,
+"""Reproduce 12:10: with the TV off, ask the phone to wake it and, while the wake loop runs,
 time /health, /state and /key/KEY_MUTE, each in its own thread so one stall cannot hide another.
 Only run when the owner says the TV is free. Afterwards it mutes the TV and puts it back in standby.
 usage: stall_test.py [--no-wake]   (--no-wake: time the three calls only, no power on/off; for a fake TV)"""
@@ -29,8 +29,9 @@ def call(method, path):
 def main(wake):
     if wake:
         power = call("GET", "/state")[1].get("power")
-        if power != "standby":
-            sys.exit(f"not run: the TV is '{power}', it has to be in standby")
+        if power not in ("standby", "unreachable"):     # this set drops off the network within 2 min of power-off
+            sys.exit(f"not run: the TV is '{power}', it has to be off")
+        print(f"TV before: {power}", flush=True)
     start, times = time.time(), {name: [] for name, _, _ in CALLS}
 
     def loop(name, method, path):

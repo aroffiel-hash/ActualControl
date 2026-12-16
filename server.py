@@ -818,9 +818,31 @@ class TV:
         self.tv = None
 
     def _open(self):
-        self.tv = SamsungTVWS(host=TV_IP, port=8002, token_file=TOKEN_FILE,
-                              timeout=CONNECT_TIMEOUT, key_press_delay=0, name=CLIENT_NAME)
-        self.tv.open()
+        """Connect within CONNECT_TIMEOUT in all. The library's timeout applies to each step, so a TV that is
+        still booting can take two or three times that: give up on it here and close it when it finishes."""
+        conn = SamsungTVWS(host=TV_IP, port=8002, token_file=TOKEN_FILE,
+                           timeout=CONNECT_TIMEOUT, key_press_delay=0, name=CLIENT_NAME)
+        done, gave_up, error = threading.Event(), threading.Event(), []
+
+        def attempt():
+            try:
+                conn.open()
+            except Exception as e:
+                error.append(e)
+            done.set()
+            if gave_up.is_set():
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+        threading.Thread(target=attempt, daemon=True).start()
+        if not done.wait(CONNECT_TIMEOUT):
+            gave_up.set()
+            raise TimeoutError("the TV did not accept the connection within 3 s")
+        if error:
+            raise error[0]
+        self.tv = conn
 
     def _close(self):
         try:

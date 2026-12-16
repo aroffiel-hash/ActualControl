@@ -18,3 +18,4 @@
 2026-12-16  iPhone white band: solid background on <html>, overscroll-behavior none. Icon checked as a 180x180 PNG; page checked by screenshot on the Mac, not yet on the iPhone.
 2026-12-16  Probe with heartbeat on: 1 of 24 failed (15:51, phone and Mac could not reach each other; phone awake, router answered). Deployed monitor, fast keys, /health and page fix; checked on the phone: /health and /state about 30 ms with the TV off, icon 180x180. The 4-hour idle-off fired for real at 16:51.
 2026-12-16  UI: page padding follows the bottom bar's height; bar is one row unless a film plays; timing line shows the last and the slowest action of 10 min; preset subtitles two words. Checked by screenshot with fake data.
+2026-12-16  Real TV: drops off the network 18 s after power-off, Wake-on-LAN brings it back in 5 s (docs/power.md). Stall test during wake: /health and /state at most 217 ms; keys up to 6 s while booting, connect now capped at 3 s in all.
