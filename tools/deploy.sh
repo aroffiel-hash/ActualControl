@@ -13,6 +13,9 @@ server=$(want server.py); movie=$(want movie_ctl.py)
 python3 -m py_compile server.py movie_ctl.py || die "does not compile"
 adb forward tcp:18022 tcp:8022 >/dev/null || die "no phone on USB"
 scp -q -P 18022 "${OPTS[@]}" server.py movie_ctl.py apps.default.json "$PHONE:tv/" || die "copy failed"
+# run.sh is replaced by rename, so the copy that is running is not changed under its feet
+scp -q -P 18022 "${OPTS[@]}" run.sh "$PHONE:tv/run.sh.new" || die "copy failed"
+ssh -p 18022 "${OPTS[@]}" "$PHONE" 'mv tv/run.sh.new tv/run.sh' || die "could not place run.sh"
 before=$(ssh -p 18022 "${OPTS[@]}" "$PHONE" 'date +%s') || die "ssh failed"
 ssh -p 18022 "${OPTS[@]}" "$PHONE" 'pkill -f "^python server.py"; true' || die "could not stop the old server"
 

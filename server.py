@@ -572,9 +572,16 @@ def idle_step(now):
 REACH = {"since": time.time(), "gap": 0}
 
 
-def mac_hello(body):
+MAC_IP_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mac.ip")     # read by run.sh's heartbeat
+
+
+def mac_hello(body, ip):
     """"port", or "port seconds" after the helper failed to get through for that long. Returns the port."""
     port, *lost = body.split()
+    if REACH.get("mac") != ip:
+        with open(MAC_IP_FILE, "w") as f:
+            f.write(ip + "\n")
+        REACH["mac"] = ip
     if lost:
         REACH.update(since=time.time(), gap=int(lost[0]))
         print(f"[{time.strftime('%d %b %H:%M:%S')}] the Mac could not reach this phone for {REACH['gap']} s", flush=True)
@@ -1937,7 +1944,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(400, {"ok": False, "msg": "nothing sent"})
                 body = raw.decode()
                 if parts == ["media", "hello"]:
-                    movie_ctl.hello(self.client_address[0], mac_hello(body))
+                    movie_ctl.hello(self.client_address[0], mac_hello(body, self.client_address[0]))
                     ok, msg = True, "ok"
                 else:
                     ok, msg = play_movie(json.loads(body))
