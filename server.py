@@ -68,9 +68,15 @@ PRESETS = {
 
 # ---------- TV helpers (REST + UPnP; no pairing needed) ----------
 
+STARTED = time.time()
+TV_SEEN = {"at": None}     # when the TV last answered us (REST or UPnP); read by /health
+
+
 def jget(url, timeout=1.5):
     with urllib.request.urlopen(url, timeout=timeout) as r:
-        return json.load(r)
+        data = json.load(r)
+    TV_SEEN["at"] = time.time()
+    return data
 
 
 def power_state():
@@ -90,7 +96,9 @@ def upnp(action, extra=""):
     req = urllib.request.Request(
         f"http://{TV_IP}:9197/upnp/control/RenderingControl1", data=body.encode(),
         headers={"Content-Type": 'text/xml; charset="utf-8"', "SOAPAction": f'"{ns}#{action}"'})
-    return urllib.request.urlopen(req, timeout=4).read().decode()
+    reply = urllib.request.urlopen(req, timeout=4).read().decode()
+    TV_SEEN["at"] = time.time()
+    return reply
 
 
 LAST_VOL = {"at": 0.0, "volume": 0}
@@ -1729,6 +1737,15 @@ def state_payload():
             "sleep_tv": bool(NOW["app_key"]) and not movie_ctl.CUR["id"], **(st if ok else {"msg": st})}
 
 
+def health():
+    """Is this process answering at all? Must stay free of TV calls and locks, so that a slow TV can
+    never make it slow: the probe uses it to tell a stuck request from an unreachable phone."""
+    seen = TV_SEEN["at"]
+    return {"ok": True, "pid": os.getpid(), "uptime": int(time.time() - STARTED),
+            "threads": threading.active_count(),
+            "tv_reply_age": None if seen is None else round(time.time() - seen, 1)}
+
+
 class Events(threading.Condition):
     listeners = 0
     data = None
@@ -1861,6 +1878,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"ok": False, "msg": str(e)})
         elif path == "/holdlog":
             self._json(200, {"ok": True, "log": list(HOLDLOG)})
+        elif path == "/health":
+            self._json(200, health())
         elif path == "/version":
             self._json(200, VERSION)
         elif path == "/keylog":
