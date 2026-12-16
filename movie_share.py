@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Mac side of "Movies on the TV": shares videos from ~/Downloads and ~/Movies with the TV.
+  movie_share.py            run the share server
+  movie_share.py play FILE  play FILE on the TV (server must be running)
+The TV may read videos and subtitles; the phone remote may list and prepare them."""
+import glob, hashlib, json, os, re, subprocess, sys, threading, time, urllib.parse, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+TV_IP, PHONE_IP, PHONE = "192.168.1.84", "192.168.1.81", "http://192.168.1.81:8765"
+PORT = 8767
+ROOTS = [os.path.expanduser("~/Downloads"), os.path.expanduser("~/Movies")]
+CACHE = os.path.expanduser("~/Library/Caches/tvremote")
+FF = "/opt/homebrew/bin/"
+VIDEO_EXT = {".mkv": "video/x-mkv", ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".avi": "video/x-msvideo"}
+TEXT_SUBS = {"subrip", "ass", "ssa", "mov_text", "webvtt", "text"}
+BAD_AUDIO = {"dts", "truehd"}  # this TV generation has no decoder for these
+ADDED, PROBES, CONVERTING = set(), {}, {}
+
+
+def vid(path):
+    return hashlib.sha1(path.encode()).hexdigest()[:12]
+
+
+def videos():
+    found = {}
+    for root in ROOTS:
+        for base, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if not d.startswith(".") and base[len(root):].count(os.sep) < 2]
+            for f in files:
+                p = os.path.join(base, f)
+                if os.path.splitext(f)[1].lower() in VIDEO_EXT and not f.startswith(".") and os.path.getsize(p) > 50_000_000:
+                    found[vid(p)] = p
+    for p in ADDED:
+        if os.path.isfile(p):
+            found[vid(p)] = p
+    return found
+
+
+def probe(path):
+    key = (path, os.path.getmtime(path))
+    if key not in PROBES:
+        out = subprocess.run([FF + "ffprobe", "-v", "error", "-of", "json", "-show_streams", path],
+                             capture_output=True, text=True, timeout=60).stdout
+        PROBES[key] = json.loads(out or "{}").get("streams", [])
+    return PROBES[key]
+
+
+def subtitles(path):
+    """[(id, label, language, source)] : embedded text tracks, then .srt files next to the video."""
+    subs = []
+    for s in probe(path):
+        if s.get("codec_type") == "subtitle" and s.get("codec_name") in TEXT_SUBS:
+            tags = s.get("tags", {})
+            lang = tags.get("language", "und")
+            subs.append((f"e{s['index']}", " ".join(x for x in (lang, tags.get("title")) if x), lang, s["index"]))
+    folder, stem = os.path.dirname(path), os.path.splitext(os.path.basename(path))[0]
+    alone = folder not in ROOTS and sum(os.path.splitext(f)[1].lower() in VIDEO_EXT for f in os.listdir(folder)) == 1
+    srts = glob.glob(os.path.join(glob.escape(folder), "*.srt")) + glob.glob(os.path.join(glob.escape(folder), "[Ss]ubs", "*.srt"))
+    for n, f in enumerate(sorted(srts)):
+        name = os.path.basename(f)
+        if name.startswith(stem) or alone:
+            low = name.lower()
+            lang = "eng" if re.search(r"(^|[._ -])(en|eng|english)([._ -]|$)", low) else \
+                   "spa" if re.search(r"(^|[._ -])(es|spa|spanish|espa\w+|latino)([._ -]|$)", low) else "und"
+            subs.append((f"x{n}", "file: " + name[-40:], lang, f))
+    return subs
+
+
+def auto_sub(subs):
+    for lang in ("eng", "spa"):
+        match = sorted((s for s in subs if s[2] == lang), key=lambda s: ("sdh" in s[1].lower(), s[0][0] != "x"))
+        if match:
+            return match[0]
+    return subs[0] if subs else None
+
+
+def make_srt(path, sub):
+    out = os.path.join(CACHE, f"{vid(path)}-{sub[0]}.srt")
+    if sub[0].startswith("e"):
+        if not os.path.exists(out):
+            subprocess.run([FF + "ffmpeg", "-v", "error", "-y", "-i", path, "-map", f"0:{sub[3]}", "-f", "srt", out + ".tmp"],
+                           check=True, timeout=600)
+            os.replace(out + ".tmp", out)
+    else:  # old .srt files are often Latin-1: the TV needs UTF-8 for accents
+        raw = open(sub[3], "rb").read()
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw.decode("cp1252", "replace")
+        with open(out, "w", encoding="utf-8-sig") as f:
+            f.write(text)
+    return out
+
+
+def playable(path):
+    """(file to stream, None) or (None, message) while an audio-only conversion runs."""
+    audio = next((s for s in probe(path) if s.get("codec_type") == "audio"), {})
+    if audio.get("codec_name") not in BAD_AUDIO:
+        return path, None
+    out = os.path.join(CACHE, vid(path) + ".mkv")
+    if os.path.exists(out):
+        return out, None
+    job = CONVERTING.get(out)
+    if job and job.poll() not in (None, 0):
+        CONVERTING.pop(out)
+        return None, "audio conversion failed"
+    if job and job.poll() == 0:
+        os.replace(out + ".part", out)
+        return out, None
+    if not job:
+        CONVERTING[out] = subprocess.Popen([FF + "ffmpeg", "-v", "error", "-y", "-i", path, "-map", "0:v:0", "-map", "0:a:0",
+                                            "-c:v", "copy", "-c:a", "eac3", "-ac", "6", "-b:a", "640k", "-f", "matroska", out + ".part"])
+    return None, "converting the sound for this TV, try again in a few minutes"
+
+
+class Awake:
+    """Keep the Mac from idle-sleeping while the TV is reading (and 15 minutes after)."""
+    lock, active, proc = threading.Lock(), 0, None
+
+    @classmethod
+    def change(cls, delta):
+        with cls.lock:
+            cls.active += delta
+            if cls.proc:
+                cls.proc.terminate()
+            cls.proc = subprocess.Popen(["/usr/bin/caffeinate", "-i"] + ([] if cls.active else ["-t", "900"]))
+
+
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def reply(self, code, obj):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def do_POST(self):
+        if self.client_address[0] != "127.0.0.1" or self.path != "/api/add":
+            return self.reply(403, {"ok": False})
+        path = os.path.realpath(self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode())
+        if not os.path.isfile(path) or os.path.splitext(path)[1].lower() not in VIDEO_EXT:
+            return self.reply(400, {"ok": False, "msg": "not a video file"})
+        ADDED.add(path)
+        self.reply(200, {"ok": True, "id": vid(path)})
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        who = self.client_address[0]
+        url = urllib.parse.urlsplit(self.path)
+        q = dict(urllib.parse.parse_qsl(url.query))
+        try:
+            if url.path.startswith("/api/") and who in (PHONE_IP, "127.0.0.1"):
+                all_ = videos()
+                if url.path == "/api/list":
+                    items = sorted(all_.items(), key=lambda kv: -os.path.getmtime(kv[1]))
+                    return self.reply(200, {"ok": True, "videos": [
+                        {"id": i, "name": os.path.splitext(os.path.basename(p))[0][-90:],
+                         "subs": [{"id": s[0], "label": s[1]} for s in subtitles(p)]} for i, p in items]})
+                path = all_.get(q.get("id"))
+                if url.path == "/api/prepare" and path:
+                    stream, waiting = playable(path)
+                    if waiting:
+                        return self.reply(200, {"ok": False, "msg": waiting})
+                    subs, want = subtitles(path), q.get("sub", "auto")
+                    sub = auto_sub(subs) if want == "auto" else next((s for s in subs if s[0] == want), None)
+                    ext = os.path.splitext(stream)[1].lower()
+                    srt = os.path.basename(make_srt(path, sub)) if sub else None
+                    return self.reply(200, {"ok": True, "name": os.path.splitext(os.path.basename(path))[0][-90:],
+                                            "path": f"/m/{vid(path)}{ext}", "mime": VIDEO_EXT[ext],
+                                            "sub": sub[0] if sub else "off", "sub_path": f"/s/{srt}" if srt else None})
+            elif who in (TV_IP, "127.0.0.1"):
+                m = re.fullmatch(r"/m/([0-9a-f]{12})\.\w+", url.path)
+                if m and m[1] in videos():
+                    stream = playable(videos()[m[1]])[0]
+                    return self.send_file(stream, VIDEO_EXT[os.path.splitext(stream)[1].lower()], q.get("sub"))
+                m = re.fullmatch(r"/s/([0-9a-f]{12}-[ex]\d+\.srt)", url.path)
+                if m:
+                    return self.send_file(os.path.join(CACHE, m[1]), "text/srt", None)
+            self.reply(404 if who in (TV_IP, PHONE_IP, "127.0.0.1") else 403, {"ok": False})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as e:
+            print("error", type(e).__name__, e, flush=True)
+            self.reply(500, {"ok": False, "msg": f"{type(e).__name__}: {e}"})
+
+    def send_file(self, path, mime, sub):
+        size = os.path.getsize(path)
+        start, end = 0, size - 1
+        m = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
+        if m and (m[1] or m[2]):
+            if m[1]:
+                start, end = int(m[1]), min(int(m[2] or end), end)
+            else:
+                start = max(size - int(m[2]), 0)
+        if start > end:
+            return self.reply(416, {"ok": False})
+        self.send_response(206 if m else 200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(end - start + 1))
+        self.send_header("Accept-Ranges", "bytes")
+        if m:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("transferMode.dlna.org", "Streaming")
+        self.send_header("contentFeatures.dlna.org", "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000")
+        if sub and re.fullmatch(r"[0-9a-f]{12}-[ex]\d+\.srt", sub):
+            self.send_header("CaptionInfo.sec", f"http://{self.headers.get('Host')}/s/{sub}")
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        Awake.change(1)
+        try:
+            with open(path, "rb") as f:
+                f.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = f.read(min(262144, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        finally:
+            Awake.change(-1)
+
+    def log_message(self, *a):
+        pass
+
+
+def post(url, data, timeout=90):
+    req = urllib.request.Request(url, data=data.encode(), method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)
+
+
+def hello():
+    while True:  # tells the remote where the Mac is, even when its address changes
+        try:
+            post(PHONE + "/media/hello", str(PORT), timeout=5)
+        except Exception:
+            pass
+        time.sleep(20)
+
+
+if __name__ == "__main__":
+    os.makedirs(CACHE, exist_ok=True)
+    if sys.argv[1:2] == ["play"]:
+        r = post(f"http://127.0.0.1:{PORT}/api/add", os.path.abspath(sys.argv[2]))
+        if r["ok"]:
+            post(PHONE + "/media/hello", str(PORT), timeout=5)
+            r = post(PHONE + "/movie/play", json.dumps({"id": r["id"], "sub": "auto"}))
+        print(r.get("msg", "ok"))
+        sys.exit(0 if r["ok"] else 1)
+    server = ThreadingHTTPServer(("0.0.0.0", PORT), H)
+    threading.Thread(target=hello, daemon=True).start()
+    print("Movie sharing is on. Keep this window open; close it to stop sharing.", flush=True)
+    server.serve_forever()

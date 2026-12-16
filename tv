@@ -1,0 +1,7 @@
+#!/bin/sh
+# Usage: ./tv voldown | volup | mute | power
+case "$1" in
+  voldown) k=KEY_VOLDOWN;; volup) k=KEY_VOLUP;; mute) k=KEY_MUTE;; power) k=KEY_POWER;;
+  *) echo "usage: tv voldown|volup|mute|power" >&2; exit 2;;
+esac
+exec curl -s -m 5 -X POST "http://127.0.0.1:8765/key/$k" >/dev/null

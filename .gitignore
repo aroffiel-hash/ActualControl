@@ -1,0 +1,9 @@
+token.txt
+phone_key
+phone_key.pub
+.venv/
+__pycache__/
+*.log
+config.json
+resume.json
+cap/
