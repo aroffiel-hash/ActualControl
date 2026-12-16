@@ -246,6 +246,37 @@ def general_row(frame, index):
 CHECKS["general_row"] = general_row
 
 
+# General > Ahorro de energia. Same row spacing; only the last row (auto power off) is ever opened.
+ENERGY_TITLE = (310, 118, 575, 168)
+ENERGY_ROWS = [((320, 183 + 47 * i, 520, 208 + 47 * i), (540, 185 + 47 * i, 610, 208 + 47 * i)) for i in range(6)]
+
+
+def energy_row(frame, index):
+    at = locate(frame, "energia", ENERGY_TITLE)
+    if not at or index != 5:
+        return "fail"
+    bar = (293 - 2 * index, 176 + 47 * index, 804, 222 + 47 * index)
+    return judge_rows(frame, at, ENERGY_ROWS, index, bar, blank_area=[(660, 200, 720, 300)])
+
+
+CHECKS["energy_row"] = energy_row
+
+
+# The auto power off list: Apagado, 4, 6, 8 horas, over the energy page.
+AUTO_OFF_ITEMS = [((575, 340 + 48 * i, 670, 362 + 48 * i), (690, 340 + 48 * i, 745, 362 + 48 * i)) for i in range(4)]
+
+
+def auto_off(frame, index):
+    at = locate(frame, "energia", ENERGY_TITLE)
+    if not at or not 0 <= index < 4:
+        return "fail"
+    bar = (566, 326 + 48 * index, 793, 372 + 48 * index)
+    return judge_rows(frame, at, AUTO_OFF_ITEMS, index, bar, blank_area=[(540, 190, 610, 230)])
+
+
+CHECKS["auto_off"] = auto_off
+
+
 # Picture mode popup (KEY_PMODE). Items 0-3 sit at fixed places; the list scrolls for FILMMAKER, which is
 # therefore never approved.
 PICTURE_TITLE = (340, 546, 520, 580)

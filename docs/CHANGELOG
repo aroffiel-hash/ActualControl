@@ -7,3 +7,5 @@
 2026-12-16  Live on TV: Sound over Gallery 2/2 with photo-checked OKs and read-back; then a Gallery "set a PIN" prompt appeared and the gate refused an OK on it. Gallery route switched off.
 2026-12-16  Live on TV: cast played, and the queued video started by itself when it ended.
 2026-12-16  Camera refit (crop + perspective) and a General-page check added. Read: auto power off 4 h, autorun Smart Hub on, last app off, TV Plus off; YouTube autoplay already off. Power-on guard now off by default.
+2026-12-16  Auto power off set to Apagado on the TV (was 4 horas; three OKs, each photo-checked; before/after photos in docs/photos).
+2026-12-16  Phase 5.10 idle off (default 90 min, in Settings): fake-TV test 10/10. Live at 1 min: stayed on with YouTube showing; off after ~70 s with no known app. First live run never turned off because the Mac helper's hello counted as activity; fixed. GET /idle says what it last saw.
