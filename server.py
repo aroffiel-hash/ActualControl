@@ -567,6 +567,20 @@ def idle_step(now):
     return ok
 
 
+# Since when the phone has answered the Mac helper without a break, for the health strip.
+# It only knows what the helper saw: nothing is noticed while the Mac is off or asleep.
+REACH = {"since": time.time(), "gap": 0}
+
+
+def mac_hello(body):
+    """"port", or "port seconds" after the helper failed to get through for that long. Returns the port."""
+    port, *lost = body.split()
+    if lost:
+        REACH.update(since=time.time(), gap=int(lost[0]))
+        print(f"[{time.strftime('%d %b %H:%M:%S')}] the Mac could not reach this phone for {REACH['gap']} s", flush=True)
+    return port
+
+
 def idle_watch():
     while True:
         try:
@@ -1185,7 +1199,7 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
 #bar{position:fixed;left:0;right:0;bottom:0;background:#10131bf2;border-top:1px solid #ffffff14;padding:8px 12px max(8px,env(safe-area-inset-bottom))}
 #bar>*{max-width:416px;margin-left:auto;margin-right:auto}
 #bar .row{margin-top:0;margin-bottom:6px}#bar button{padding:13px 0;font-weight:600}
-#health{display:flex;align-items:center;gap:10px;font-size:11px;color:var(--dim)}
+#health{display:flex;align-items:center;flex-wrap:wrap;gap:10px;font-size:11px;color:var(--dim)}
 #health .dot{width:7px;height:7px;box-shadow:none;margin-right:4px}
 #last{margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #toast{position:fixed;left:50%;bottom:calc(178px + env(safe-area-inset-bottom));transform:translate(-50%,40px);opacity:0;width:max-content;max-width:90vw;
@@ -1327,7 +1341,7 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
   <div class="row c3" id=navrow><button data-k=KEY_RETURN>Back</button><button data-k=KEY_ENTER>OK</button><button data-k=KEY_HOME>Home</button></div>
   <div class="row c4" id=movrow hidden><button id=mvb>&#8722;30s</button><button id=mvpp>Pause</button><button id=mvfw>+30s</button><button id=mvx class=off>Stop</button></div>
  </div>
- <div id=health><span><span class=dot id=h_srv></span>Server</span><span><span class=dot id=h_tv></span>TV</span><span><span class=dot id=h_mac></span>Mac</span><span id=last></span></div>
+ <div id=health><span><span class=dot id=h_srv></span>Server</span><span><span class=dot id=h_tv></span>TV</span><span><span class=dot id=h_mac></span>Mac</span><span id=reach></span><span id=last></span></div>
 </div>
 
 <script>
@@ -1407,6 +1421,7 @@ function show(j){
   tvPower=j.power;const on=j.power==='on';
   $('dot').className='dot '+(j.power||'');
   $('h_srv').className='dot on';$('h_tv').className='dot '+(on?'on':j.power==='standby'?'standby':'bad');$('h_mac').className='dot '+(j.mac?'on':'bad');
+  $('reach').textContent=j.reach?'phone reachable since '+j.reach+(j.reach_gap?' (lost '+j.reach_gap+' s)':''):'';
   $('pwr').textContent=j.waking?'Waking...':on?'TV on':'TV '+(j.power==='standby'?'off':j.power);
   $('now').textContent=on?(j.app?'Now on: '+j.app:playing?'Now on: movie from the Mac':'Home screen'):'';
   $('poff').hidden=!on;$('offbox').hidden=on;$('onbox').hidden=!on;$('keys').hidden=!on;
@@ -1694,6 +1709,7 @@ def state_payload():
     power = power_state()
     base = {"power": power, "waking": WAKE["active"], "guard": GUARD["on"], "sleep_left": _left("sleep"), "ad_left": _left("ad")}
     base.update(cap_now=cap_now(), night=cap_now() < CONFIG["cap"], mac=time.time() - movie_ctl.HOST["seen"] <= 70,
+                reach=time.strftime("%d/%m %H:%M", time.localtime(REACH["since"])), reach_gap=REACH["gap"],
                 preset=LAST["preset"], sleep_set=LAST["sleep"] if time.time() < LAST["sleep_until"] else 0, ad_set=LAST["ad"])
     if power != "on":  # skip UPnP while the TV is off/standby
         return {"ok": False, "msg": "tv not on", **base}
@@ -1917,7 +1933,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(400, {"ok": False, "msg": "nothing sent"})
                 body = raw.decode()
                 if parts == ["media", "hello"]:
-                    movie_ctl.hello(self.client_address[0], body)
+                    movie_ctl.hello(self.client_address[0], mac_hello(body))
                     ok, msg = True, "ok"
                 else:
                     ok, msg = play_movie(json.loads(body))

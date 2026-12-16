@@ -2,6 +2,18 @@
 
 **Do not start** until git, the security mini-step, bug fixes, speed, deterministic presets and UI tasks 1-15 are done and smoke-tested.
 
+## 5.2 transcoding test set
+
+1. **Viva Riva** (the file that froze on the TV)
+   - MP4 (brand isom), 1,945,624,764 bytes, 1:40:33, 2.58 Mb/s
+   - Video: H.264 High, level 4.1, 1920x1036, 24 fps, progressive, yuv420p, 2 B-frames, 2.25 Mb/s
+   - Audio: AAC LC, 5.1, 48 kHz, 384 kb/s
+   - **The file is incomplete**: 425 of 1855 MiB blocks are all zeros, and decoding first fails at 17.4 s.
+     Nothing about its codecs is at fault, and converting cannot restore the missing parts. Use it as the
+     damaged-file case: the server should say the file is incomplete instead of playing it until it freezes.
+2. HEVC 10-bit (to be made)
+3. AV1 (to be made)
+
 ## Rules
 - No AI model or external API key in the runtime app; no button that only works with a key. yt-dlp and TMDB allowed (TMDB free key is optional: Movies card looks the same without it, just no posters).
 - Camera stays build-time only (tools/eyes.py).
@@ -24,5 +36,3 @@
 13. **Watch log.** ~/tv/log/watch.jsonl (ts, app/title, event), rotated weekly; folded "This week" card (hours per app, films finished); Movies marks unwatched.
 14. **Remote parity.** Table of every TM2180 button -> key; verify each with tools/eyes.py; add missing (numbers, colours, EXIT, settings, e-Manual) behind "More keys"; record in docs/keys.md.
 15. **Self-healing.** On startup/TV failure: SSDP by UDN, update config.json atomically. Server IP change: regenerate shortcuts, one-line notice in health strip. Movies card notices Mac helper appear/disappear within 20 s.
-
-5.2 extra smoke case: the Viva Riva MP4 (H.264 High 4.1, AAC 5.1) freezes after about 20 s or on seek. Cause not known.
