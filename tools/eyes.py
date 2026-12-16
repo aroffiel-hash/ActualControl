@@ -159,9 +159,21 @@ def saturated(frame, boxes):
     return sum(min(p) >= 250 for p in px) / len(px)
 
 
-def is_bar(frame, at, bar, side=(5, 10)):
-    """The highlight itself, by shape: white just inside all of its top and bottom, darker just outside all four
-    sides. Its text is not required: the camera clips the highlighted row when the scene behind is dark."""
+def mean(frame, box):
+    values = reds(frame, box)
+    return sum(values) / len(values)
+
+
+# The camera's exposure moves with the scene behind the menu, so "dark" has no fixed number. The highlight is
+# judged against the median brightness of the other rows: it must stand well clear of it, and everything that
+# is not highlighted must sit below halfway between the two.
+CONTRAST = 40
+
+
+def is_bar(frame, at, bar, limit, side=(5, 10)):
+    """The highlight itself, by shape: white just inside all of its top and bottom, darker (at most `limit`) just
+    outside all four sides. Its text is not required: the camera clips the highlighted row when the scene behind
+    is dark."""
     x0, y0, x1, y1 = moved(bar, at)
     inside = [(x0 + 8, y0 + 3, x1 - 8, y0 + 7), (x0 + 8, y1 - 7, x1 - 8, y1 - 3)]
     outside = [(x0 + 170, y0 - 9, x0 + 350 if x1 - x0 > 400 else x1 - 30, y0 - 5), (x0 + 30, y1 + 5, x1 - 30, y1 + 9),
@@ -169,20 +181,24 @@ def is_bar(frame, at, bar, side=(5, 10)):
     if x1 - x0 <= 400:      # popup item: its neighbours touch it above and below
         outside[0], outside[1] = (x0 + 20, y0 - 9, x1 - 20, y0 - 5), (x0 + 20, y1 + 5, x1 - 20, y1 + 9)
     return (all(share(frame, b, lambda r, g, bl: r >= 225) > 0.95 for b in inside)
-            and all(sum(reds(frame, b)) / len(reds(frame, b)) <= 194 for b in outside))
+            and all(mean(frame, b) <= limit for b in outside))
 
 
 def judge_rows(frame, at, rows, focus, bar, blank_area=OUTSIDE, side=(5, 10)):
-    """Exactly the expected row is above the focus threshold, shaped like the highlight; every other row is
-    at most 194 and has its text."""
+    """Exactly the expected row stands out from the median of the others and is shaped like the highlight;
+    every other row stays on the dim side and has its text."""
     others = [moved(blank, at) for i, (_, blank) in enumerate(rows) if i != focus]
     if saturated(frame, [moved(b, at) for b in blank_area] + others) > 0.05:
         return "unreadable"
-    level = [sum(reds(frame, moved(blank, at))) / len(reds(frame, moved(blank, at))) for _, blank in rows]
-    if any(194 < v < 225 for v in level) or not all(has_text(frame, moved(t, at)) for i, (t, _) in enumerate(rows) if i != focus):
+    level = [mean(frame, moved(blank, at)) for _, blank in rows]
+    rest = sorted(v for i, v in enumerate(level) if i != focus)
+    median = (rest[(len(rest) - 1) // 2] + rest[len(rest) // 2]) / 2
+    if not all(has_text(frame, moved(t, at)) for i, (t, _) in enumerate(rows) if i != focus):
         return "unreadable"
-    ok = [v >= 225 for v in level] == [i == focus for i in range(len(rows))] and is_bar(frame, at, bar, side)
-    return "pass" if ok else "fail"
+    if level[focus] - median < CONTRAST:
+        return "fail" if max(rest) - median >= CONTRAST else "unreadable"
+    limit = (median + level[focus]) / 2
+    return "pass" if max(rest) <= limit and is_bar(frame, at, bar, limit, side) else "fail"
 
 
 ROW_BARS = {0: (290, 171, 802, 217), 1: (290, 218, 802, 264)}

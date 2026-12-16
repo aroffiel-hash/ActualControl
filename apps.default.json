@@ -1,0 +1,11 @@
+[
+ {"key": "youtube", "label": "YouTube", "id": "111299001912"},
+ {"key": "netflix", "label": "Netflix", "id": "3201907018807"},
+ {"key": "prime", "label": "Prime", "id": "3201910019365"},
+ {"key": "disney", "label": "Disney+", "id": "3201901017640"},
+ {"key": "hbo", "label": "HBO Max", "id": "3202301029760"},
+ {"key": "appletv", "label": "Apple TV", "id": "3201807016597"},
+ {"key": "tubi", "label": "Tubi", "id": "3201504001965"},
+ {"key": "pluto", "label": "Pluto TV", "id": "3201808016802"},
+ {"key": "spotify", "label": "Spotify", "id": "3201606009684"}
+]

@@ -197,6 +197,8 @@ class H(BaseHTTPRequestHandler):
         url = urllib.parse.urlsplit(self.path)
         q = dict(urllib.parse.parse_qsl(url.query))
         try:
+            if url.path == "/api/search" and who in (PHONE_IP, "127.0.0.1"):
+                return self.reply(200, cast_resolve.search(q.get("q")))
             if url.path.startswith("/api/") and who in (PHONE_IP, "127.0.0.1"):
                 all_ = videos()
                 if url.path == "/api/list":

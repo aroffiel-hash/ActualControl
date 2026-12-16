@@ -87,7 +87,21 @@ def resolve(link):
         stop()
         return {"ok": False, "msg": "that link took too long"}
     return {"ok": True, "path": f"/c/{job}/{out}", "mime": mime, "kind": "video" if video else "audio",
-            "name": (info.get("title") or "Link")[:90]}
+            "name": (info.get("title") or "Link")[:90], "duration": info.get("duration")}
+
+
+def search(words):
+    """Ten YouTube results for the words: id, title, length in seconds, channel."""
+    words = " ".join((words or "").split())[:100]
+    if not words:
+        return {"ok": False, "msg": "type something to search for"}
+    got = subprocess.run([BIN + "yt-dlp", "-J", "--flat-playlist", "--no-warnings", "--", "ytsearch10:" + words],
+                         capture_output=True, text=True, timeout=45)
+    if got.returncode:
+        return {"ok": False, "msg": "the search failed"}
+    return {"ok": True, "results": [
+        {"id": e["id"], "title": (e.get("title") or e["id"])[:120], "duration": e.get("duration"), "channel": (e.get("channel") or "")[:60]}
+        for e in json.loads(got.stdout).get("entries", []) if re.fullmatch(r"[A-Za-z0-9_-]{11}", e.get("id") or "")]}
 
 
 def file_for(url_path):

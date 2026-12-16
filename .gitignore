@@ -13,3 +13,4 @@ tools/golden/probes/
 tools/golden/**/*.jpg
 docs/photos/
 recent.json
+queue.json

@@ -41,7 +41,14 @@ for name, path in [("TV mute", "/toggle/mute"), ("TV volume up", "/key/KEY_VOLUP
                    ("TV Netflix", "/app/netflix")]:
     save(name, [post(path)])
 
-# Share sheet: YouTube app > Share > Play on TV
+# Share sheet: any app > Share > TV cast (any link, answered at once)
+uid = str(uuid.uuid4()).upper()
+save("TV cast", [action("gettext", UUID=uid, WFTextActionText={
+    "WFSerializationType": "WFTextTokenString",
+    "Value": {"string": "￼", "attachmentsByRange": {"{0, 1}": {"Type": "ExtensionInput"}}}}),
+    post("/cast?bg=1", (uid, "Text"))], share=True)
+
+# Share sheet: YouTube app > Share > Play on TV (opens it in the TV's YouTube app instead)
 uid = str(uuid.uuid4()).upper()
 save("Play on TV", [action("gettext", UUID=uid, WFTextActionText={
     "WFSerializationType": "WFTextTokenString",

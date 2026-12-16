@@ -4,6 +4,8 @@ Run:  ./.venv/bin/python server.py
 Open: http://<this-mac-ip>:8765  (phone on the same Wi-Fi works)
 Hotkey-friendly:  curl -X POST http://127.0.0.1:8765/key/KEY_VOLDOWN
 """
+import concurrent.futures
+import html
 import base64
 import struct
 import zlib
@@ -46,15 +48,7 @@ ALLOWED_KEYS = {
     "KEY_REWIND", "KEY_FF", "KEY_GUIDE", "KEY_PMODE", "KEY_SLEEP",
 } | {f"KEY_{n}" for n in range(10)}
 
-# key -> (label, app id). IDs verified installed on this TV via the app-status endpoint.
-APPS = {
-    "netflix": ("Netflix", "3201907018807"),
-    "youtube": ("YouTube", "111299001912"),
-    "prime": ("Prime Video", "3201910019365"),
-    "disney": ("Disney+", "3201901017640"),
-}
-
-# Edit freely. Volume is 0-100; "app" must be a key of APPS.
+# Edit freely. Volume is 0-100; "app" must be the key of an app in config.json.
 DEFAULT_WAKE_APP = "youtube"  # opened after Wake; "none" skips it
 
 # Picture/sound modes are set by driving the TV's own menus with key presses (no API exists).
@@ -120,6 +114,11 @@ def at_volume_limit():
 HOLDABLE = ("KEY_VOLUP", "KEY_VOLDOWN", "KEY_UP", "KEY_DOWN", "KEY_LEFT", "KEY_RIGHT")
 HOLDS = {}              # hold id -> time it expires unless the page refreshes it; 0 once released
 HOLD_LOCK = threading.Lock()
+HOLDLOG = collections.deque(maxlen=500)     # what the page's fingers did and what was sent, to explain a short hold
+
+
+def note(event, **more):
+    HOLDLOG.append({"t": round(time.time(), 3), "event": event, **more})
 
 
 def press_once(key):
@@ -133,11 +132,18 @@ def press_once(key):
 
 def repeat_key(key, hid):
     start = time.time()
-    ok, _ = press_once(key)
+
+    def logged():
+        t0 = time.time()
+        ok, msg = press_once(key)
+        note("sent", id=hid, ok=ok, ms=int((time.time() - t0) * 1000), **({} if ok else {"why": msg}))
+        return ok
+    ok = logged()
     time.sleep(0.4)
     while ok and time.time() < min(HOLDS.get(hid, 0), start + 10):    # 10 s hard stop whatever the page does
-        ok, _ = press_once(key)
+        ok = logged()
         time.sleep(0.18)
+    note("ended", id=hid, why="failed" if not ok else "released" if HOLDS.get(hid) == 0 else "10 s" if time.time() >= start + 10 else "not refreshed")
 
 
 def hold(key, hid):
@@ -147,6 +153,7 @@ def hold(key, hid):
         first = hid not in HOLDS
         if first or HOLDS[hid]:          # a release that overtook its hold stays released
             HOLDS[hid] = time.time() + 1.5
+        note("hold", id=hid, key=key, first=first)
         while len(HOLDS) > 50:
             HOLDS.pop(next(iter(HOLDS)))
     if first:
@@ -157,6 +164,7 @@ def hold(key, hid):
 def release(hid):
     with HOLD_LOCK:
         HOLDS[hid] = 0
+    note("release", id=hid)
     return True, "ok"
 
 
@@ -172,12 +180,41 @@ def set_volume(n):
 
 CONFIG_FILE = os.path.join(HERE, "config.json")
 CONFIG = {"cap": 100, "night_cap": 100, "night_from": "22:00", "night_to": "07:00",
-          "app_volume": {}, "schedules": []}
+          "app_volume": {}, "schedules": [], "apps": [], "next_episode": True}
 try:
     with open(CONFIG_FILE) as f:
         CONFIG.update(json.load(f))
 except (OSError, ValueError):
     pass
+if not CONFIG["apps"]:      # first start: the app grid lives in config.json from here on
+    try:
+        with open(os.path.join(HERE, "apps.default.json")) as f:
+            CONFIG["apps"] = json.load(f)
+        with open(CONFIG_FILE, "w") as f:
+            json.dump(CONFIG, f)
+    except (OSError, ValueError) as e:
+        print(f"no app list: {e}", flush=True)
+movie_ctl.OPT["next"] = CONFIG["next_episode"]
+
+
+def apps():
+    """key -> (label, app id), in the order the page shows them."""
+    return {a["key"]: (a["label"], a["id"]) for a in CONFIG["apps"]}
+
+
+POOL = concurrent.futures.ThreadPoolExecutor(6)
+
+
+def app_status(app_id):
+    try:
+        return jget(f"http://{TV_IP}:8001/api/v2/applications/{app_id}")
+    except Exception:
+        return {}
+
+
+def app_statuses():
+    listed = apps()
+    return dict(zip(listed, POOL.map(app_status, [i for _, i in listed.values()])))
 
 
 def update_config(new):
@@ -202,7 +239,7 @@ def update_config(new):
         if k in new:
             out[k] = clock(new[k])
     if "app_volume" in new:
-        out["app_volume"] = {a: vol(v) for a, v in new["app_volume"].items() if a in APPS}
+        out["app_volume"] = {a: vol(v) for a, v in new["app_volume"].items() if a in apps()}
     if "schedules" in new:
         rows = []
         for r in new["schedules"][:10]:
@@ -210,7 +247,10 @@ def update_config(new):
                 raise ValueError("bad schedule")
             rows.append({"time": clock(r["time"]), "action": r["action"], "days": r["days"]})
         out["schedules"] = rows
+    if "next_episode" in new:
+        out["next_episode"] = bool(new["next_episode"])
     CONFIG.update(out)
+    movie_ctl.OPT["next"] = CONFIG["next_episode"]
     with open(CONFIG_FILE, "w") as f:
         json.dump(CONFIG, f)
 
@@ -284,7 +324,7 @@ def cast_youtube(link):
     if power_state() != "on":
         return False, "tv not on"
     if NOW.get("app_key") != "youtube":
-        ok, msg = tv.app(APPS["youtube"][1])
+        ok, msg = tv.app(apps()["youtube"][1])
         if not ok:
             return False, msg
         time.sleep(6)
@@ -362,26 +402,22 @@ def exclusive(fn, *args, background=False):
 
 # ---------- "Now on": foreground app, polled in the background ----------
 
-NOW = {"app": None, "app_key": None, "running": []}
+NOW = {"app": None, "app_key": None, "running": [], "running_keys": []}
 
 
 def now_poller():
     while True:
         try:
+            fg, run = None, []
             if power_state() == "on":
-                fg, run = None, []
-                for key, (label, app_id) in APPS.items():
-                    try:
-                        st = jget(f"http://{TV_IP}:8001/api/v2/applications/{app_id}")
-                    except Exception:
-                        continue
+                for key, st in app_statuses().items():
                     if st.get("running"):
-                        run.append(label)
+                        run.append(key)
                     if st.get("visible"):
-                        fg = (key, label)
-                NOW.update(app=fg[1] if fg else None, app_key=fg[0] if fg else None, running=run)
-            else:
-                NOW.update(app=None, app_key=None, running=[])
+                        fg = key
+            listed = apps()
+            NOW.update(app=listed[fg][0] if fg else None, app_key=fg,
+                       running=[listed[k][0] for k in run], running_keys=run)
         except Exception:
             pass
         time.sleep(3)
@@ -457,7 +493,7 @@ def wake(mute_after=False, timeout=60, app=None):
                             break
                         except Exception:
                             time.sleep(1)
-                if app in APPS:  # land on an app instead of the TV input (Samsung TV Plus)
+                if app in apps():  # land on an app instead of the TV input (Samsung TV Plus)
                     for _ in range(8):  # the TV needs a few seconds after boot to accept app launches
                         time.sleep(2)
                         ok, _msg = launch_app(app)
@@ -628,27 +664,62 @@ def press(seq):
 
 def front_app():
     """Ask the TV right now (NOW is polled and can be several seconds old)."""
-    for key, (_label, app_id) in APPS.items():
-        try:
-            if jget(f"http://{TV_IP}:8001/api/v2/applications/{app_id}").get("visible"):
-                return key
-        except Exception:
-            continue
-    return None
+    return next((k for k, st in app_statuses().items() if st.get("visible")), None)
+
+
+# Gallery. The blind menu routines press their keys over it, so a lost key or a stray OK lands on
+# nothing that plays, buys or signs in.
+MENU_APP = "3201710015037"
+
+
+def open_and_wait(app_id):
+    tv.app(app_id)
+    for _ in range(10):
+        time.sleep(1)
+        if app_status(app_id).get("visible"):
+            time.sleep(2)       # it has to settle before it takes keys
+            return True
+    return False
 
 
 def settle(key):
-    """After a menu routine: POST the app that was in front again and check over REST that it is
-    still there. This does NOT close Settings or the Smart Hub bar (probed by photo); only
-    close_by_switching() does that. With no app in front (a movie) there is nothing to launch."""
+    """Launch `key` again and check over REST that it is in front. Coming from another app this also
+    closes Settings and the Smart Hub bar; on the app already in front it does not. With no app in
+    front (a movie) there is nothing to launch."""
     if not key:
         return True, "ok"
     for _ in range(2):
-        tv.app(APPS[key][1])
+        tv.app(apps()[key][1])
         time.sleep(3)
         if front_app() == key:
             return True, "ok"
-    return False, f"{APPS[key][0]} is not back in front"
+    return False, f"{apps()[key][0]} is not back in front"
+
+
+# Set once tools/verify_gallery.py has shown that the menus open the same way from Gallery. Until then the
+# keys go to whatever app is in front, as before.
+OVER_GALLERY = os.path.exists(os.path.join(HERE, "gallery.on"))
+
+
+def menu_open():
+    return open_and_wait(MENU_APP) if OVER_GALLERY else True
+
+
+def switch_target(front):
+    """An app other than the front one, preferably already running in the background."""
+    first = "netflix" if front == "youtube" else "youtube"
+    for k in (first, "prime", "disney"):
+        if k != front and k in apps() and app_status(apps()[k][1]).get("running"):
+            return k
+    return first
+
+
+def menu_close(key):
+    """Close the menu and bring `key` back. From Gallery, launching it is already a switch; otherwise
+    another app has to be launched first, the only Home-free way found to close Settings."""
+    if key and not OVER_GALLERY:
+        open_and_wait(apps()[switch_target(key)][1])
+    return settle(key)
 
 
 def set_picture(name):
@@ -662,35 +733,6 @@ def set_picture(name):
         time.sleep(1)
     settled, why = settle(key)
     return (ok and settled), (why if ok else msg)
-
-
-def switch_target(front):
-    """An app other than the front one, preferably already running in the background."""
-    first = "netflix" if front == "youtube" else "youtube"
-    for k in (first, "prime", "disney"):
-        try:
-            if k != front and jget(f"http://{TV_IP}:8001/api/v2/applications/{APPS[k][1]}").get("running"):
-                return k
-        except Exception:
-            continue
-    return first
-
-
-def open_and_wait(key):
-    tv.app(APPS[key][1])
-    for _ in range(10):
-        time.sleep(1)
-        if front_app() == key:
-            return True
-    return False
-
-
-def close_by_switching(key):
-    """The only Home-free way found to close Settings: launch a different app, then the one that
-    was in front. Launching the app already in front, RETURN and EXIT all leave something open."""
-    open_and_wait(switch_target(key))
-    time.sleep(2)
-    return settle(key)
 
 
 def menu_context():
@@ -719,16 +761,18 @@ def set_sound(name, restart_movie=True):
         movie_ctl.save_resume(movie["id"], movie["pos"], 0 if movie["pos"] <= 30 else 10 ** 9)
         movie_ctl.CUR["busy"] = True
     try:
+        if not menu_open():
+            settle(key)
+            return False, "Gallery did not open, so no keys were sent"
         ok, msg = press([("KEY_MENU", 1, 2.5), ("KEY_DOWN", 1, 1.2), ("KEY_RIGHT", 1, 1.2),
                          ("KEY_UP", 4, 0.5), ("KEY_DOWN", 1, 1.2), ("KEY_ENTER", 1, 1.5, "sound_row"),
                          ("KEY_UP", 3, 0.5), ("KEY_DOWN", SOUND[name], 0.5),
                          ("KEY_ENTER", 1, 1.5, f"sound_list:{SOUND[name]}")])
         if key:
-            closed, why = close_by_switching(key)
-        else:
-            closed, why = open_and_wait(switch_target(None)), "the other app did not open"
-            time.sleep(2)
-            if restart_movie:
+            closed, why = menu_close(key)
+        else:       # a movie: any other app closes Settings, then the movie starts again where it was
+            closed, why = open_and_wait(apps()["netflix"][1]), "the other app did not open"
+            if closed and restart_movie:
                 closed, why = movie_ctl.play(movie["id"], movie["sub"], movie["pos"])
                 if closed and movie["state"] == "PAUSED_PLAYBACK":
                     movie_ctl.control("pause")
@@ -747,9 +791,12 @@ TV_SLEEP = {0: 0, 30: 1, 60: 2, 120: 3, 180: 4}   # minutes -> position in the T
 def tv_sleep(minutes):
     key = front_app()
     i = TV_SLEEP[minutes]
+    if not menu_open():
+        settle(key)
+        return False, "Gallery did not open, so no keys were sent"
     ok, msg = press([("KEY_SLEEP", 1, 2.0), ("KEY_ENTER", 1, 1.5, "sleep_row"), ("KEY_UP", 4, 0.5),
                      ("KEY_DOWN", i, 0.5), ("KEY_ENTER", 1, 1.5, f"sleep_list:{i}")])
-    closed, why = close_by_switching(key)
+    closed, why = menu_close(key)
     if not (ok and closed):
         return False, why if ok else msg
     what = f"off after {minutes} min" if minutes else "off"
@@ -773,10 +820,10 @@ def launch_app(key):
     fresh = False
     if key == "youtube":
         try:
-            fresh = not jget(f"http://{TV_IP}:8001/api/v2/applications/{APPS[key][1]}").get("running")
+            fresh = not jget(f"http://{TV_IP}:8001/api/v2/applications/{apps()[key][1]}").get("running")
         except Exception:
             pass
-    ok, msg = tv.app(APPS[key][1])
+    ok, msg = tv.app(apps()[key][1])
     if ok and fresh:
         def pick_profile():
             time.sleep(12)
@@ -801,7 +848,7 @@ def run_preset(name, dry=False):
     if "mute" in p:
         steps.append("mute on" if p["mute"] else "mute off")
     if "app" in p:
-        steps.append(f"open {APPS[p['app']][0]}")
+        steps.append(f"open {apps()[p['app']][0]}")
     if p.get("off"):
         steps.append("power off")
     if dry:
@@ -825,7 +872,7 @@ def run_preset(name, dry=False):
     except Exception as e:
         return False, f"{type(e).__name__}: {e}"
     if "app" in p:
-        ok, msg = tv.app(APPS[p["app"]][1])
+        ok, msg = tv.app(apps()[p["app"]][1])
         if not ok:
             return False, msg
     if p.get("off"):
@@ -924,6 +971,10 @@ ICON = touch_icon()
 
 # ---------- The page ----------
 
+QR_SVG = ('<svg viewBox="-3 -3 37 37" width=180 height=180 shape-rendering=crispEdges aria-label="QR code of the queue page">'
+          '<path fill="#fff" d="M-3 -3h37v37h-37z"/><path fill="#000" d="M1 1h1v1h-1zM2 1h1v1h-1zM3 1h1v1h-1zM4 1h1v1h-1zM5 1h1v1h-1zM6 1h1v1h-1zM7 1h1v1h-1zM9 1h1v1h-1zM10 1h1v1h-1zM11 1h1v1h-1zM16 1h1v1h-1zM17 1h1v1h-1zM18 1h1v1h-1zM19 1h1v1h-1zM23 1h1v1h-1zM24 1h1v1h-1zM25 1h1v1h-1zM26 1h1v1h-1zM27 1h1v1h-1zM28 1h1v1h-1zM29 1h1v1h-1zM1 2h1v1h-1zM7 2h1v1h-1zM9 2h1v1h-1zM11 2h1v1h-1zM13 2h1v1h-1zM15 2h1v1h-1zM16 2h1v1h-1zM20 2h1v1h-1zM23 2h1v1h-1zM29 2h1v1h-1zM1 3h1v1h-1zM3 3h1v1h-1zM4 3h1v1h-1zM5 3h1v1h-1zM7 3h1v1h-1zM10 3h1v1h-1zM11 3h1v1h-1zM14 3h1v1h-1zM15 3h1v1h-1zM16 3h1v1h-1zM18 3h1v1h-1zM19 3h1v1h-1zM23 3h1v1h-1zM25 3h1v1h-1zM26 3h1v1h-1zM27 3h1v1h-1zM29 3h1v1h-1zM1 4h1v1h-1zM3 4h1v1h-1zM4 4h1v1h-1zM5 4h1v1h-1zM7 4h1v1h-1zM9 4h1v1h-1zM10 4h1v1h-1zM13 4h1v1h-1zM17 4h1v1h-1zM18 4h1v1h-1zM19 4h1v1h-1zM20 4h1v1h-1zM23 4h1v1h-1zM25 4h1v1h-1zM26 4h1v1h-1zM27 4h1v1h-1zM29 4h1v1h-1zM1 5h1v1h-1zM3 5h1v1h-1zM4 5h1v1h-1zM5 5h1v1h-1zM7 5h1v1h-1zM10 5h1v1h-1zM14 5h1v1h-1zM20 5h1v1h-1zM21 5h1v1h-1zM23 5h1v1h-1zM25 5h1v1h-1zM26 5h1v1h-1zM27 5h1v1h-1zM29 5h1v1h-1zM1 6h1v1h-1zM7 6h1v1h-1zM11 6h1v1h-1zM12 6h1v1h-1zM15 6h1v1h-1zM18 6h1v1h-1zM20 6h1v1h-1zM23 6h1v1h-1zM29 6h1v1h-1zM1 7h1v1h-1zM2 7h1v1h-1zM3 7h1v1h-1zM4 7h1v1h-1zM5 7h1v1h-1zM6 7h1v1h-1zM7 7h1v1h-1zM9 7h1v1h-1zM11 7h1v1h-1zM13 7h1v1h-1zM15 7h1v1h-1zM17 7h1v1h-1zM19 7h1v1h-1zM21 7h1v1h-1zM23 7h1v1h-1zM24 7h1v1h-1zM25 7h1v1h-1zM26 7h1v1h-1zM27 7h1v1h-1zM28 7h1v1h-1zM29 7h1v1h-1zM9 8h1v1h-1zM10 8h1v1h-1zM12 8h1v1h-1zM13 8h1v1h-1zM14 8h1v1h-1zM15 8h1v1h-1zM18 8h1v1h-1zM19 8h1v1h-1zM21 8h1v1h-1zM1 9h1v1h-1zM3 9h1v1h-1zM4 9h1v1h-1zM6 9h1v1h-1zM7 9h1v1h-1zM8 9h1v1h-1zM11 9h1v1h-1zM12 9h1v1h-1zM13 9h1v1h-1zM14 9h1v1h-1zM15 9h1v1h-1zM17 9h1v1h-1zM18 9h1v1h-1zM20 9h1v1h-1zM23 9h1v1h-1zM26 9h1v1h-1zM28 9h1v1h-1zM29 9h1v1h-1zM2 10h1v1h-1zM3 10h1v1h-1zM4 10h1v1h-1zM5 10h1v1h-1zM6 10h1v1h-1zM11 10h1v1h-1zM16 10h1v1h-1zM17 10h1v1h-1zM18 10h1v1h-1zM19 10h1v1h-1zM20 10h1v1h-1zM22 10h1v1h-1zM23 10h1v1h-1zM24 10h1v1h-1zM25 10h1v1h-1zM29 10h1v1h-1zM3 11h1v1h-1zM7 11h1v1h-1zM10 11h1v1h-1zM11 11h1v1h-1zM15 11h1v1h-1zM16 11h1v1h-1zM20 11h1v1h-1zM22 11h1v1h-1zM23 11h1v1h-1zM27 11h1v1h-1zM28 11h1v1h-1zM3 12h1v1h-1zM4 12h1v1h-1zM6 12h1v1h-1zM8 12h1v1h-1zM9 12h1v1h-1zM11 12h1v1h-1zM12 12h1v1h-1zM14 12h1v1h-1zM15 12h1v1h-1zM16 12h1v1h-1zM18 12h1v1h-1zM19 12h1v1h-1zM20 12h1v1h-1zM21 12h1v1h-1zM26 12h1v1h-1zM29 12h1v1h-1zM1 13h1v1h-1zM2 13h1v1h-1zM7 13h1v1h-1zM9 13h1v1h-1zM12 13h1v1h-1zM13 13h1v1h-1zM17 13h1v1h-1zM18 13h1v1h-1zM19 13h1v1h-1zM21 13h1v1h-1zM23 13h1v1h-1zM24 13h1v1h-1zM25 13h1v1h-1zM27 13h1v1h-1zM1 14h1v1h-1zM5 14h1v1h-1zM6 14h1v1h-1zM9 14h1v1h-1zM10 14h1v1h-1zM12 14h1v1h-1zM14 14h1v1h-1zM20 14h1v1h-1zM24 14h1v1h-1zM25 14h1v1h-1zM27 14h1v1h-1zM28 14h1v1h-1zM29 14h1v1h-1zM1 15h1v1h-1zM3 15h1v1h-1zM4 15h1v1h-1zM7 15h1v1h-1zM8 15h1v1h-1zM13 15h1v1h-1zM15 15h1v1h-1zM18 15h1v1h-1zM20 15h1v1h-1zM22 15h1v1h-1zM23 15h1v1h-1zM24 15h1v1h-1zM26 15h1v1h-1zM28 15h1v1h-1zM29 15h1v1h-1zM5 16h1v1h-1zM6 16h1v1h-1zM8 16h1v1h-1zM9 16h1v1h-1zM10 16h1v1h-1zM12 16h1v1h-1zM13 16h1v1h-1zM14 16h1v1h-1zM16 16h1v1h-1zM20 16h1v1h-1zM23 16h1v1h-1zM25 16h1v1h-1zM27 16h1v1h-1zM28 16h1v1h-1zM1 17h1v1h-1zM2 17h1v1h-1zM3 17h1v1h-1zM5 17h1v1h-1zM6 17h1v1h-1zM7 17h1v1h-1zM8 17h1v1h-1zM10 17h1v1h-1zM11 17h1v1h-1zM21 17h1v1h-1zM22 17h1v1h-1zM23 17h1v1h-1zM25 17h1v1h-1zM28 17h1v1h-1zM2 18h1v1h-1zM4 18h1v1h-1zM5 18h1v1h-1zM6 18h1v1h-1zM11 18h1v1h-1zM13 18h1v1h-1zM14 18h1v1h-1zM18 18h1v1h-1zM22 18h1v1h-1zM23 18h1v1h-1zM25 18h1v1h-1zM27 18h1v1h-1zM28 18h1v1h-1zM1 19h1v1h-1zM3 19h1v1h-1zM5 19h1v1h-1zM6 19h1v1h-1zM7 19h1v1h-1zM8 19h1v1h-1zM9 19h1v1h-1zM12 19h1v1h-1zM19 19h1v1h-1zM21 19h1v1h-1zM22 19h1v1h-1zM23 19h1v1h-1zM24 19h1v1h-1zM26 19h1v1h-1zM27 19h1v1h-1zM3 20h1v1h-1zM5 20h1v1h-1zM6 20h1v1h-1zM8 20h1v1h-1zM9 20h1v1h-1zM10 20h1v1h-1zM16 20h1v1h-1zM17 20h1v1h-1zM18 20h1v1h-1zM20 20h1v1h-1zM23 20h1v1h-1zM25 20h1v1h-1zM26 20h1v1h-1zM2 21h1v1h-1zM3 21h1v1h-1zM4 21h1v1h-1zM7 21h1v1h-1zM9 21h1v1h-1zM12 21h1v1h-1zM14 21h1v1h-1zM16 21h1v1h-1zM21 21h1v1h-1zM22 21h1v1h-1zM23 21h1v1h-1zM24 21h1v1h-1zM25 21h1v1h-1zM26 21h1v1h-1zM27 21h1v1h-1zM9 22h1v1h-1zM11 22h1v1h-1zM13 22h1v1h-1zM14 22h1v1h-1zM15 22h1v1h-1zM16 22h1v1h-1zM18 22h1v1h-1zM19 22h1v1h-1zM21 22h1v1h-1zM25 22h1v1h-1zM26 22h1v1h-1zM28 22h1v1h-1zM29 22h1v1h-1zM1 23h1v1h-1zM2 23h1v1h-1zM3 23h1v1h-1zM4 23h1v1h-1zM5 23h1v1h-1zM6 23h1v1h-1zM7 23h1v1h-1zM9 23h1v1h-1zM10 23h1v1h-1zM12 23h1v1h-1zM14 23h1v1h-1zM17 23h1v1h-1zM19 23h1v1h-1zM20 23h1v1h-1zM21 23h1v1h-1zM23 23h1v1h-1zM25 23h1v1h-1zM26 23h1v1h-1zM28 23h1v1h-1zM1 24h1v1h-1zM7 24h1v1h-1zM9 24h1v1h-1zM10 24h1v1h-1zM13 24h1v1h-1zM17 24h1v1h-1zM18 24h1v1h-1zM21 24h1v1h-1zM25 24h1v1h-1zM27 24h1v1h-1zM29 24h1v1h-1zM1 25h1v1h-1zM3 25h1v1h-1zM4 25h1v1h-1zM5 25h1v1h-1zM7 25h1v1h-1zM12 25h1v1h-1zM13 25h1v1h-1zM15 25h1v1h-1zM16 25h1v1h-1zM21 25h1v1h-1zM22 25h1v1h-1zM23 25h1v1h-1zM24 25h1v1h-1zM25 25h1v1h-1zM26 25h1v1h-1zM27 25h1v1h-1zM1 26h1v1h-1zM3 26h1v1h-1zM4 26h1v1h-1zM5 26h1v1h-1zM7 26h1v1h-1zM9 26h1v1h-1zM10 26h1v1h-1zM13 26h1v1h-1zM14 26h1v1h-1zM15 26h1v1h-1zM17 26h1v1h-1zM18 26h1v1h-1zM20 26h1v1h-1zM21 26h1v1h-1zM23 26h1v1h-1zM27 26h1v1h-1zM1 27h1v1h-1zM3 27h1v1h-1zM4 27h1v1h-1zM5 27h1v1h-1zM7 27h1v1h-1zM9 27h1v1h-1zM11 27h1v1h-1zM14 27h1v1h-1zM16 27h1v1h-1zM17 27h1v1h-1zM20 27h1v1h-1zM21 27h1v1h-1zM23 27h1v1h-1zM24 27h1v1h-1zM26 27h1v1h-1zM27 27h1v1h-1zM29 27h1v1h-1zM1 28h1v1h-1zM7 28h1v1h-1zM10 28h1v1h-1zM11 28h1v1h-1zM13 28h1v1h-1zM15 28h1v1h-1zM17 28h1v1h-1zM22 28h1v1h-1zM28 28h1v1h-1zM1 29h1v1h-1zM2 29h1v1h-1zM3 29h1v1h-1zM4 29h1v1h-1zM5 29h1v1h-1zM6 29h1v1h-1zM7 29h1v1h-1zM9 29h1v1h-1zM10 29h1v1h-1zM11 29h1v1h-1zM14 29h1v1h-1zM16 29h1v1h-1zM17 29h1v1h-1zM18 29h1v1h-1zM20 29h1v1h-1zM23 29h1v1h-1zM27 29h1v1h-1zM28 29h1v1h-1z"/></svg>')   # tools/make_qr.swift, for QUEUE_URL
+QUEUE_URL = "http://192.168.1.81:8765/queue"
+
 PAGE = """<!doctype html><html lang=en><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name=apple-mobile-web-app-capable content=yes>
@@ -970,6 +1021,8 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
 .apps button{position:relative;padding:18px 0;font-weight:700;font-size:14px;border:2px solid transparent}
 .app[data-a=netflix]{background:#3a0f12}.app[data-a=youtube]{background:#3a1414}
 .app[data-a=prime]{background:#0d2b3a}.app[data-a=disney]{background:#14224a}
+.app[data-a=hbo]{background:#2a1245}.app[data-a=appletv]{background:#26262b}.app[data-a=tubi]{background:#3a1650}
+.app[data-a=pluto]{background:#1d1d1d}.app[data-a=spotify]{background:#0f3321}
 .app.now{border-color:var(--ok);box-shadow:0 0 16px #3ecf8e44}
 .app.bg:after{content:'';position:absolute;top:6px;right:6px;width:6px;height:6px;border-radius:50%;background:var(--ok)}
 .pre button{padding:11px 2px;font-weight:600;border:2px solid transparent;min-width:0}
@@ -985,6 +1038,11 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
 .line input,.line select{font:inherit;color:var(--txt);background:var(--card2);border:0;border-radius:12px;padding:10px;min-width:0;user-select:text;-webkit-user-select:text}
 .line input[type=url],.line input[type=text]{flex:1}.line input[type=number]{width:80px}.line button{padding:10px 14px;flex:none}
 .title{font-size:16px;font-weight:600}
+.line input[type=search]{flex:1}
+.res{display:flex;gap:10px;align-items:center;margin-top:8px;padding:6px;background:var(--card2);border-radius:14px;-webkit-touch-callout:none;cursor:pointer}
+.res img{width:96px;aspect-ratio:16/9;object-fit:cover;border-radius:8px;flex:none;background:#000;pointer-events:none}
+.res div{flex:1;min-width:0;font-size:13px}.res div span{display:block;color:var(--dim);font-size:11px;margin-top:3px}
+.res button{flex:none;padding:8px 12px;background:#ffffff14}
 #mvcont:not(:empty){margin-bottom:10px}
 .cont{display:block;width:100%;margin-top:6px;padding:11px 12px;text-align:left;font-size:14px}
 .card details{margin:0}.card summary{list-style:none;display:flex;justify-content:space-between;align-items:center;font-weight:600;padding:2px}
@@ -1026,10 +1084,7 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
 </div>
 
 <div class=sec>Apps</div>
-<div class="row c4 apps">
- <button class=app data-a=youtube>YouTube</button><button class=app data-a=netflix>Netflix</button>
- <button class=app data-a=prime>Prime</button><button class=app data-a=disney>Disney+</button>
-</div>
+<div class="row c3 apps"><!--APPS-GRID--></div>
 
 <div class="card pre">
  <div class="row c3" style="margin-top:0">
@@ -1077,8 +1132,14 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
 
 <div class=sec>Send to TV</div>
 <div class=card>
- <div class=line><input type=url id=yt placeholder="Paste a link"><button id=ytpaste>Paste &amp; play</button><button id=ytgo>Play</button></div>
+ <div class=line><input type=url id=yt placeholder="Paste a link"><button id=ytgo>Play</button></div>
  <div class=line><input type=text id=tx placeholder="Type into a TV search box"><button id=txgo>Send</button></div>
+</div>
+
+<div class=card>
+<!--SEARCH-->
+ <details id=d_qr style="margin-top:10px"><summary>Add from another phone</summary>
+  <div style="text-align:center"><!--QR--><div class=sub><!--QUEUE-URL--></div></div></details>
 </div>
 
 <div class=sec>More</div>
@@ -1111,10 +1172,7 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
  <div class=line><span>Night max</span><input type=number id=c_night min=0 max=100></div>
  <div class=line><span>Night from</span><input type=time id=c_from><input type=time id=c_to></div>
  <div class=sub>Volume when opening an app (empty = leave as is)</div>
- <div class=line><span>YouTube</span><input type=number id=av_youtube min=0 max=100></div>
- <div class=line><span>Netflix</span><input type=number id=av_netflix min=0 max=100></div>
- <div class=line><span>Prime</span><input type=number id=av_prime min=0 max=100></div>
- <div class=line><span>Disney+</span><input type=number id=av_disney min=0 max=100></div>
+ <!--APPS-VOLUME-->
  <div class=row><button id=c_save class=blue>Save limits</button></div>
  <div class=sub>Schedule</div>
  <div id=sch></div>
@@ -1123,6 +1181,7 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
 </details></div>
 <div class=card><details id=d_set><summary>Settings</summary>
  <label class=sw><span>Open YouTube when TV turns on</span><input type=checkbox id=gd></label>
+ <label class=sw><span>Play the next episode automatically</span><input type=checkbox id=nx></label>
 </details></div>
 
 <div id=toast></div>
@@ -1166,22 +1225,27 @@ all('button[data-p],button[data-k],button[data-a]',b=>{
     return;
   }
   let iv=null,hid='';
-  const stop=()=>{if(!iv)return;clearInterval(iv);iv=null;send('/release/'+hid,true)};
+  const stop=e=>{if(!iv)return;clearInterval(iv);iv=null;touched(e,hid);send('/release/'+hid,true);sendTouches()};
   b.addEventListener('pointerdown',e=>{
     e.preventDefault();navigator.vibrate&&navigator.vibrate(12);
     if(!b.dataset.r){send(url,true);return}
     stop();hid=rid();   // the server repeats until released or unrefreshed
     const beat=()=>send('/hold/'+b.dataset.k+'/'+hid,true);
-    beat();iv=setInterval(beat,800);
+    touched(e,hid);beat();iv=setInterval(beat,800);
   });
   ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,stop));
 });
 const rid=()=>Math.random().toString(36).slice(2,10);
+// what the finger did during a hold, sent after release; read back with GET /holdlog
+let touches=[];
+function touched(e,id){touches.push({type:e.type,id,pointer:e.pointerType,at:Date.now()%1000000})}
+function sendTouches(){if(!touches.length)return;const body=JSON.stringify(touches.splice(0,30));touches=[];
+  fetch('/touchlog',{method:'POST',body,keepalive:true}).catch(()=>{})}
 
 // trackpad: swipe = arrow (repeats while the finger stays), tap = OK, two fingers = Back, long press = Home
 (()=>{
   const pad=$('pad'),pts=new Map();let x=0,y=0,fingers=0,done=false,lt=null,iv=null,hid='';
-  const end=()=>{clearTimeout(lt);if(iv){clearInterval(iv);iv=null;send('/release/'+hid,true)}};
+  const end=e=>{clearTimeout(lt);if(iv){clearInterval(iv);iv=null;touched(e,hid);send('/release/'+hid,true);sendTouches()}};
   pad.addEventListener('pointerdown',e=>{e.preventDefault();pad.setPointerCapture&&pad.setPointerCapture(e.pointerId);
     pts.set(e.pointerId,1);fingers=Math.max(fingers,pts.size);
     if(pts.size===1){x=e.clientX;y=e.clientY;done=false;fingers=1;
@@ -1191,9 +1255,9 @@ const rid=()=>Math.random().toString(36).slice(2,10);
     const dx=e.clientX-x,dy=e.clientY-y;if(Math.hypot(dx,dy)<30)return;
     done=true;clearTimeout(lt);
     const k=Math.abs(dx)>Math.abs(dy)?(dx>0?'KEY_RIGHT':'KEY_LEFT'):(dy>0?'KEY_DOWN':'KEY_UP');
-    hid=rid();const beat=()=>send('/hold/'+k+'/'+hid,true);beat();iv=setInterval(beat,800)});
+    hid=rid();const beat=()=>send('/hold/'+k+'/'+hid,true);touched(e,hid);beat();iv=setInterval(beat,800)});
   const up=e=>{if(!pts.delete(e.pointerId)||pts.size)return;
-    end();if(!done&&e.type==='pointerup'){done=true;send('/key/'+(fingers>1?'KEY_RETURN':'KEY_ENTER'),true)}};
+    end(e);if(!done&&e.type==='pointerup'){done=true;send('/key/'+(fingers>1?'KEY_RETURN':'KEY_ENTER'),true)}};
   pad.addEventListener('pointerup',up);pad.addEventListener('pointercancel',up);
 })();
 
@@ -1212,7 +1276,7 @@ function show(j){
   $('poff').hidden=!on;$('offbox').hidden=on;$('onbox').hidden=!on;$('keys').hidden=!on;
   $('willopen').textContent=j.guard?'Opens YouTube':'Opens the last screen';
   all('.app',a=>{const n=a.dataset.a===j.app_key;a.classList.toggle('now',on&&n);
-    a.classList.toggle('bg',on&&!n&&(j.running||[]).some(r=>r.toLowerCase().startsWith(a.dataset.a)))});
+    a.classList.toggle('bg',on&&!n&&(j.running_keys||[]).includes(a.dataset.a))});
   if(j.ok){if(!dragging){vol.value=j.volume;$('volnum').textContent=j.volume}mu.checked=j.muted}
   $('volcap').textContent=j.cap_now<100?'· max '+j.cap_now+(j.night?' tonight':''):'volume';
   if(typeof j.guard==='boolean')gd.checked=j.guard;
@@ -1248,13 +1312,9 @@ async function post(url,body){
   try{const j=await (await fetch(url,{method:'POST',body})).json();did(url,Date.now()-t0,j.ok);
     if(j.ok)clearWork();say(j.msg,!j.ok,2500);return j.ok}catch(e){say('Server offline',true)}
 }
-const APPK=['youtube','netflix','prime','disney'];let rows=[];
+const APPK=/*APP-KEYS*/[];let rows=[];
 const playLink=async()=>{if($('yt').value)say('Opening the link\\u2026',false,120000);if($('yt').value&&await post('/cast',$('yt').value))$('yt').value=''};
 $('ytgo').onclick=playLink;
-$('ytpaste').onclick=async()=>{  // the clipboard is only readable on a secure page; otherwise paste by hand
-  try{$('yt').value=(await navigator.clipboard.readText()).trim();await playLink()}
-  catch(e){$('yt').focus();say('Paste the link, then Play',false,3000)}};
-if(!(navigator.clipboard&&navigator.clipboard.readText))$('ytpaste').hidden=true;
 $('txgo').onclick=()=>{if($('tx').value)post('/text',$('tx').value)};
 const save=o=>post('/config',JSON.stringify(o)).then(loadCfg);
 function drawSch(){
@@ -1267,10 +1327,11 @@ function drawSch(){
 async function loadCfg(){
   try{const c=await (await fetch('/config')).json();
     $('c_cap').value=c.cap;$('c_night').value=c.night_cap;$('c_from').value=c.night_from;$('c_to').value=c.night_to;
-    APPK.forEach(a=>$('av_'+a).value=c.app_volume[a]??'');rows=c.schedules;drawSch()}catch(e){}
+    APPK.forEach(a=>$('av_'+a).value=c.app_volume[a]??'');$('nx').checked=c.next_episode!==false;rows=c.schedules;drawSch()}catch(e){}
 }
 $('c_save').onclick=()=>{const av={};APPK.forEach(a=>{const v=$('av_'+a).value;if(v!=='')av[a]=Number(v)});
   save({cap:Number($('c_cap').value||100),night_cap:Number($('c_night').value||100),night_from:$('c_from').value,night_to:$('c_to').value,app_volume:av})};
+$('nx').onchange=()=>save({next_episode:$('nx').checked});
 $('s_add').onclick=()=>{if(!$('s_time').value){say('Pick a time',true);return}
   save({schedules:rows.concat({time:$('s_time').value,action:$('s_act').value,days:$('s_days').value})})};
 loadCfg();
@@ -1364,7 +1425,85 @@ $('mvx').onclick=()=>post('/movie/stop').then(()=>{mvPoll();mvLoad()});
 $('mvpos').oninput=()=>{mvDrag=true};
 $('mvpos').onchange=()=>post('/movie/seek/'+$('mvpos').value).then(()=>{mvDrag=false;mvPoll()});
 setInterval(mvPoll,2500);setInterval(mvLoad,15000);mvLoad();mvPoll();
-</script></html>"""
+/*SEARCH-JS*/</script></html>"""
+
+
+SEARCH_HTML = """ <div class=line><input type=search id=ys placeholder="Search YouTube" enterkeyhint=search><button id=ysgo>Search</button></div>
+ <div id=yres></div>
+ <div id=yq></div>
+"""
+SEARCH_JS = r"""const dur=s=>!s?'':(s>=3600?Math.floor(s/3600)+':'+String(Math.floor(s%3600/60)).padStart(2,'0'):Math.floor(s/60))+':'+String(Math.floor(s%60)).padStart(2,'0');
+const sendJson=(u,o)=>post(u,o===undefined?undefined:JSON.stringify(o));
+function row(title,under,thumb,buttons){
+  const d=document.createElement('div');d.className='res';
+  if(thumb){const i=document.createElement('img');i.src='https://i.ytimg.com/vi/'+thumb+'/mqdefault.jpg';i.alt='';i.loading='lazy';d.append(i)}
+  const t=document.createElement('div');t.textContent=title;const s=document.createElement('span');s.textContent=under;t.append(s);d.append(t);
+  buttons.forEach(([label,fn])=>{const b=document.createElement('button');b.textContent=label;b.onclick=e=>{e.stopPropagation();fn()};d.append(b)});
+  return d;
+}
+const queueIt=async v=>{await sendJson('/queue/add',{id:v.id,title:v.title,duration:v.duration});loadQueue()};
+const playIt=v=>{say('Opening the video…',false,120000);post('/cast','https://www.youtube.com/watch?v='+v.id)};
+function resultRow(v){
+  const d=row(v.title,[v.channel,dur(v.duration)].filter(Boolean).join(' · '),v.id,[['+ Queue',()=>queueIt(v)]]);
+  let t=null,held=false,x=0,y=0;const stop=()=>clearTimeout(t);
+  d.addEventListener('pointerdown',e=>{if(e.target.tagName==='BUTTON')return;held=false;x=e.clientX;y=e.clientY;
+    t=setTimeout(()=>{held=true;navigator.vibrate&&navigator.vibrate(30);queueIt(v)},500)});
+  d.addEventListener('pointermove',e=>{if(Math.hypot(e.clientX-x,e.clientY-y)>10)stop()});
+  ['pointerup','pointercancel','pointerleave'].forEach(ev=>d.addEventListener(ev,stop));
+  d.addEventListener('contextmenu',e=>e.preventDefault());
+  d.onclick=()=>{if(!held)playIt(v)};
+  return d;
+}
+async function search(){
+  const words=$('ys').value.trim();if(!words)return;$('ys').blur();say('Searching…',false,45000);
+  try{const j=await (await fetch('/ytsearch?q='+encodeURIComponent(words))).json();
+    if(!j.ok){say(j.msg||'search failed',true);return}
+    clearWork();const box=$('yres');box.textContent='';
+    if(!j.results.length)box.textContent='Nothing found';
+    j.results.forEach(v=>box.append(resultRow(v)))}
+  catch(e){say('Server offline',true)}
+}
+$('ysgo').onclick=search;$('ys').onkeydown=e=>{if(e.key==='Enter')search()};
+let queueSeen='';
+async function loadQueue(){
+  try{const j=await (await fetch('/queue/list')).json(),now=JSON.stringify(j.queue);
+    if(now===queueSeen)return;queueSeen=now;const box=$('yq');box.textContent='';
+    if(!j.queue.length)return;
+    const head=document.createElement('div');head.className='line';const s=document.createElement('span');s.textContent='Queue ('+j.queue.length+')';
+    const b=document.createElement('button');b.textContent='Play next';b.onclick=()=>sendJson('/queue/next').then(loadQueue);head.append(s,b);box.append(head);
+    j.queue.forEach(q=>box.append(row(q.title,dur(q.duration),q.id,[['Remove',()=>sendJson('/queue/remove/'+q.n).then(loadQueue)]])))}
+  catch(e){}
+}
+setInterval(loadQueue,5000);loadQueue();
+"""
+
+
+def render_page():
+    """The remote, with the app grid from config.json filled in."""
+    listed = apps()
+    grid = "".join(f'<button class=app data-a="{html.escape(k)}">{html.escape(label)}</button>' for k, (label, _) in listed.items())
+    volume = "".join(f'<div class=line><span>{html.escape(label)}</span><input type=number id="av_{html.escape(k)}" min=0 max=100></div>'
+                     for k, (label, _) in listed.items())
+    page = PAGE
+    for mark, text in (("<!--APPS-GRID-->", grid), ("<!--APPS-VOLUME-->", volume), ("/*APP-KEYS*/[]", json.dumps(list(listed))),
+                       ("<!--SEARCH-->", SEARCH_HTML), ("<!--QR-->", QR_SVG), ("<!--QUEUE-URL-->", QUEUE_URL), ("/*SEARCH-JS*/", SEARCH_JS)):
+        page = page.replace(mark, text)
+    return page
+
+
+def render_queue_page():
+    """For other phones: search and the queue, nothing else."""
+    style = PAGE[PAGE.index("<style>"):PAGE.index("</style>") + 8]
+    return ('<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">'
+            '<title>TV queue</title>' + style + '<body style="padding-bottom:40px"><div class=sec>Add to the TV queue</div>'
+            '<div class=card>' + SEARCH_HTML + '<div class=sub>Tap a result to play it now, long press or + Queue to add it.</div></div>'
+            '<div id=toast></div><script>' + """
+const $=id=>document.getElementById(id), toast=$('toast');let tt=null;
+function say(msg,err,ms){toast.textContent=msg;toast.className='show'+(err?' err':'');clearTimeout(tt);if(!err)tt=setTimeout(()=>toast.className='',ms||1800)}
+toast.onclick=()=>toast.className='';
+const clearWork=()=>{if(!toast.classList.contains('err'))toast.className=''};
+async function post(url,body){try{const j=await (await fetch(url,{method:'POST',body})).json();clearWork();say(j.msg,!j.ok,2500);return j.ok}catch(e){say('Server offline',true)}}
+""" + SEARCH_JS + "</script></html>")
 
 
 def play_movie(req):
@@ -1387,6 +1526,8 @@ def cast_link(link):
                 return False, "the TV did not turn on"
         finally:
             movie_ctl.CUR["busy"] = False
+    found = re.search(r"https?://[^\s\"'<>]+", link)   # a share sheet may send a title with the link
+    link = found[0] if found else link
     try:
         ok, msg = movie_ctl.cast(link)
     except Exception as e:
@@ -1399,6 +1540,15 @@ def cast_link(link):
     return ok, msg
 
 
+def cast_later(link):
+    """Answer at once and cast in the background (share sheet and queue: reading a link can take minutes)."""
+    def run():
+        ok, msg = cast_link(link)
+        print(f"[{time.strftime('%H:%M:%S')}] cast: {ok} {msg}", flush=True)
+    threading.Thread(target=run, daemon=True).start()
+    return True, "sent to the TV"
+
+
 def state_payload():
     power = power_state()
     base = {"power": power, "waking": WAKE["active"], "guard": GUARD["on"], "sleep_left": _left("sleep"), "ad_left": _left("ad")}
@@ -1407,7 +1557,7 @@ def state_payload():
     if power != "on":  # skip UPnP while the TV is off/standby
         return {"ok": False, "msg": "tv not on", **base}
     ok, st = get_state()
-    return {"ok": ok, **base, "app": NOW["app"], "app_key": NOW["app_key"], "running": NOW["running"],
+    return {"ok": ok, **base, "app": NOW["app"], "app_key": NOW["app_key"], "running": NOW["running"], "running_keys": NOW["running_keys"],
             "sleep_tv": bool(NOW["app_key"]) and not movie_ctl.CUR["id"], **(st if ok else {"msg": st})}
 
 
@@ -1515,8 +1665,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.refused():
             return
         path = self.path.split("?")[0]
-        if path == "/":
-            body = PAGE.encode()
+        if path in ("/", "/queue"):
+            body = (render_page() if path == "/" else render_queue_page()).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -1532,6 +1682,17 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"name": "TV Remote", "short_name": "TV", "start_url": "/",
                              "display": "standalone", "background_color": "#0b0d12",
                              "theme_color": "#0b0d12"})
+        elif path in ("/ytsearch", "/queue/list"):
+            try:
+                if path == "/queue/list":
+                    self._json(200, {"ok": True, "queue": movie_ctl.QUEUE})
+                else:
+                    q = urllib.parse.parse_qs(self.path.partition("?")[2]).get("q", [""])[0]
+                    self._json(200, movie_ctl.mac("/api/search?" + urllib.parse.urlencode({"q": q[:100]})))
+            except Exception as e:
+                self._json(200, {"ok": False, "msg": str(e)})
+        elif path == "/holdlog":
+            self._json(200, {"ok": True, "log": list(HOLDLOG)})
         elif path == "/version":
             self._json(200, VERSION)
         elif path == "/keylog":
@@ -1624,6 +1785,17 @@ class Handler(BaseHTTPRequestHandler):
                     ok, msg = True, "unmuted" if st["muted"] else "muted"
                 else:
                     ok, msg = False, "tv not reachable"
+            elif parts == ["queue", "add"]:
+                ok, msg = movie_ctl.queue_add(json.loads(raw or b"{}"))
+            elif len(parts) == 3 and parts[:2] == ["queue", "remove"] and parts[2].isdigit():
+                ok, msg = movie_ctl.queue_remove(int(parts[2]))
+            elif parts == ["queue", "next"]:
+                link = movie_ctl.queue_pop()
+                ok, msg = cast_later(link) if link else (False, "the queue is empty")
+            elif parts == ["touchlog"]:
+                for e in json.loads(raw or b"[]")[:40]:
+                    note("page", **{k: str(e.get(k))[:20] for k in ("type", "id", "pointer", "at")})
+                ok, msg = True, "noted"
             elif parts in (["youtube"], ["text"], ["config"], ["cast"]):
                 if not size:
                     return self._json(400, {"ok": False, "msg": "nothing sent"})
@@ -1631,7 +1803,7 @@ class Handler(BaseHTTPRequestHandler):
                 if parts == ["youtube"]:
                     ok, msg = cast_youtube(body.strip())
                 elif parts == ["cast"]:
-                    ok, msg = cast_link(body.strip())
+                    ok, msg = (cast_later if "bg=1" in query else cast_link)(body.strip())
                 elif parts == ["text"]:
                     ok, msg = send_text(body)
                 else:
@@ -1645,7 +1817,7 @@ class Handler(BaseHTTPRequestHandler):
                 ok, msg = False, f"volume limit is {cap_now()}"
             elif len(parts) == 2 and parts[0] == "key" and parts[1] in ALLOWED_KEYS:
                 ok, msg = tv.key(parts[1], query[7:] if query.startswith("expect=") else None)
-            elif len(parts) == 2 and parts[0] == "app" and parts[1] in APPS:
+            elif len(parts) == 2 and parts[0] == "app" and parts[1] in apps():
                 ok, msg = launch_app(parts[1])
                 if ok:
                     apply_app_volume(parts[1])

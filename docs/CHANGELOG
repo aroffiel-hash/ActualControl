@@ -1,3 +1,6 @@
 2026-12-16  Phase 5.1 cast anything: probes mp4/HLS/MP3 over http play, raw TS and direct https do not. YouTube and MP3 links played end to end via the Mac (photo checked); seeking refused while a long video is still being prepared.
 2026-12-16  Phase 5.3 series: SetNextAVTransportURI accepted; three 45 s test episodes: E01 to E02 advanced by itself after the countdown, Cancel at E03 held. Test entries removed afterwards.
 2026-12-16  Phase 5.5 deep links: websocket launch ignored, REST ignores metaTag; see docs/deeplinks.md. Not built.
+2026-12-16  Detector: highlight judged against the median of the other rows. Replayed on 156 saved frames: the three earlier near-miss refusals now pass (checked by eye), nothing else changed, no frame passes two checks. Not yet run live.
+2026-12-16  Phase 5.4 YouTube search and queue: search, queue file and end-of-video logic tested without the TV; TV playback of the queue not yet run.
+2026-12-16  App grid from config.json (9 apps; MUBI, ViX, Claro video ids not found), next-episode switch, TV cast shortcut, hold/touch log at /holdlog. Menus over Gallery built but off until tools/verify_gallery.py passes.

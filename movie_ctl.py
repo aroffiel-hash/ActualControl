@@ -8,9 +8,10 @@ NS = "urn:schemas-upnp-org:service:AVTransport:1"
 TV_IP = "192.168.1.84"
 HOST = {"base": None, "seen": 0.0}
 CUR = {"id": None, "name": None, "sub": "off", "busy": False, "stopped": 0,
-       "next": None, "queued": None, "cancelled": False, "left": None}
+       "next": None, "queued": None, "cancelled": False, "left": None, "length": None, "at": 0}
 RECENT_FILE = os.path.join(HERE, "recent.json")     # video id -> last time it was started
 LOCK = threading.Lock()
+OPT = {"next": True}          # "play the next episode automatically", set by the server from config.json
 try:
     with open(RESUME_FILE) as f:
         RESUME = json.load(f)
@@ -21,6 +22,50 @@ try:
         RECENT = json.load(f)
 except Exception:
     RECENT = {}
+
+
+QUEUE_FILE = os.path.join(HERE, "queue.json")
+QUEUE_LOCK = threading.Lock()
+try:
+    with open(QUEUE_FILE) as f:
+        QUEUE = json.load(f)
+except Exception:
+    QUEUE = []
+
+
+def save_queue():
+    with open(QUEUE_FILE, "w") as f:
+        json.dump(QUEUE, f)
+
+
+def queue_add(item):
+    vid, title, dur = str(item.get("id")), str(item.get("title") or "")[:120], item.get("duration")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", vid):
+        return False, "not a YouTube video"
+    with QUEUE_LOCK:
+        if len(QUEUE) >= 50:
+            return False, "the queue is full"
+        n = max((q["n"] for q in QUEUE), default=0) + 1
+        QUEUE.append({"n": n, "id": vid, "title": title or vid, "duration": dur if isinstance(dur, (int, float)) else None})
+        save_queue()
+    return True, f"queued, {len(QUEUE)} waiting"
+
+
+def queue_remove(n):
+    with QUEUE_LOCK:
+        QUEUE[:] = [q for q in QUEUE if q["n"] != n]
+        save_queue()
+    return True, "removed"
+
+
+def queue_pop():
+    """The next link to play, taken off the queue, or None."""
+    with QUEUE_LOCK:
+        if not QUEUE:
+            return None
+        first = QUEUE.pop(0)
+        save_queue()
+    return "https://www.youtube.com/watch?v=" + first["id"]
 
 
 def hello(ip, port):
@@ -175,7 +220,8 @@ def cast(link):
                     if attempt == 3:
                         raise
                     time.sleep(3)
-            CUR.update(id="cast", name=info["name"], sub="off", next=None, queued=None, cancelled=False, left=None)
+            CUR.update(id="cast", name=info["name"], sub="off", next=None, queued=None, cancelled=False, left=None,
+                       length=info.get("duration"), at=0)
             for _ in range(20):
                 time.sleep(1)
                 state, pos, _dur = position()
@@ -220,7 +266,7 @@ def status():
         return {"ok": True, "playing": False, "busy": CUR["busy"]}
     state, pos, dur = position()
     upcoming = None
-    if CUR["next"] and not CUR["cancelled"] and dur and dur - pos <= 15:
+    if OPT["next"] and CUR["next"] and not CUR["cancelled"] and dur and dur - pos <= 15:
         upcoming = {"label": CUR["next"]["label"], "in": max(0, dur - pos)}
     return {"ok": True, "playing": True, "next": upcoming, "busy": CUR["busy"], "id": CUR["id"], "name": CUR["name"],
             "sub": CUR["sub"], "state": state, "pos": pos, "dur": dur, "cast": CUR["id"] == "cast"}
@@ -245,7 +291,7 @@ def track():
     queued = CUR["queued"]
     if queued and f"/m/{queued['id']}." in soap("GetPositionInfo"):
         RESUME.pop(CUR["id"], None)              # the TV only moves on after the end
-        if CUR["cancelled"]:
+        if CUR["cancelled"] or not OPT["next"]:
             soap("Stop")
             CUR["id"] = None
         else:
@@ -254,8 +300,9 @@ def track():
     if state in ("PLAYING", "PAUSED_PLAYBACK"):
         CUR["stopped"] = 0
         CUR["left"] = dur - pos if dur else None
+        CUR["at"] = pos or CUR["at"]
         save_resume(CUR["id"], pos, dur)
-        if CUR["next"] and not queued and not CUR["cancelled"] and dur and dur - pos <= 9:
+        if OPT["next"] and CUR["next"] and not queued and not CUR["cancelled"] and dur and dur - pos <= 9:
             info = prepare(CUR["next"]["id"])
             if info:
                 url, didl = media(info)
@@ -263,6 +310,13 @@ def track():
                 CUR["queued"] = {"id": CUR["next"]["id"], "info": info}
         return
     CUR["stopped"] += 1
+    if CUR["stopped"] >= 3 and CUR["id"] == "cast":
+        finished = bool(CUR["length"]) and CUR["at"] >= CUR["length"] - 10   # stopped early = someone meant it
+        CUR["id"] = None
+        link = queue_pop() if finished else None
+        if link:
+            cast(link)
+        return
     if CUR["stopped"] >= 3:                      # stopped from the TV remote, or finished
         follow = CUR["next"] if not queued and not CUR["cancelled"] and CUR["left"] is not None and CUR["left"] <= 5 else None
         CUR["id"] = None
