@@ -24,3 +24,11 @@ The health strip at the bottom of the remote shows "phone reachable since". It m
 helper gets through again after failing for 30 s or more, so nothing is noticed while the Mac is off.
 
 Two-hour ping test: result to be added.
+
+## Router (Huawei HG8145V5, checked 16 Dec 12:35)
+
+- 192.168.1.81 has a DHCP reservation, and its hardware address matches the phone that is online.
+- About 13 h of lease left, so a renewal was not due around the dropout.
+- The router showed the phone online for 2 h 37 min, i.e. since about 10:00: by its count the phone
+  stayed on the Wi-Fi through the dropout at about 12:10.
+- Three old offline entries also carry .81 (one a Windows PC). Not a conflict while they are offline.
