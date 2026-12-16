@@ -79,17 +79,33 @@ def jget(url, timeout=1.5):
     return data
 
 
-POWER = {"state": None}     # the last answer of power_state (the watchdog asks every 2 s); keys go by it
+POWER = {"state": None,      # the last poll of power_state
+         "said": None}       # the last thing the TV itself said, kept through polls that got no answer
+ON_KEEP = 15                # a TV that said "on" stays on this long after its last reply of any kind
 STALE_KEY = 1.0             # a key that has waited longer than this is dropped, not sent late
 CONNECT_TIMEOUT = 3
+ROUTINE = threading.local()     # checked = True while a preset or menu routine runs, after its one check
 
 
 def power_state():
+    """Asks the TV now. The monitor does this on a schedule; wake and power-off do it to confirm."""
     try:
-        POWER["state"] = jget(f"http://{TV_IP}:8001/api/v2/")["device"].get("PowerState", "?")
+        POWER["state"] = POWER["said"] = jget(f"http://{TV_IP}:8001/api/v2/")["device"].get("PowerState", "?")
     except Exception:
         POWER["state"] = "unreachable"
     return POWER["state"]
+
+
+def tv_is_on():
+    """No TV call: on at the last poll, or it said "on" and has replied to anything in the last 15 s.
+    An explicit "standby" counts at once; only silence is forgiven."""
+    if POWER["state"] == "on":
+        return True
+    return POWER["said"] == "on" and TV_SEEN["at"] is not None and time.time() - TV_SEEN["at"] <= ON_KEEP
+
+
+def seen_power():
+    return "on" if tv_is_on() else POWER["state"] or "unreachable"
 
 
 def upnp(action, extra="", timeout=4):
@@ -120,7 +136,7 @@ def get_state(timeout=4):
 
 
 def at_volume_limit():
-    if POWER["state"] != "on":
+    if not tv_is_on():
         return False    # the key itself is refused with "tv not on"
     if time.time() - LAST_VOL["at"] > 3:
         get_state(timeout=1)     # TV not answering: the old value stands and the key reports the real error
@@ -186,10 +202,12 @@ def release(hid):
 
 def set_mute(on):
     upnp("SetMute", f"<DesiredMute>{1 if on else 0}</DesiredMute>")
+    saw_sound(muted=bool(on))
 
 
 def set_volume(n):
     upnp("SetVolume", f"<DesiredVolume>{min(int(n), cap_now())}</DesiredVolume>")
+    saw_sound(volume=min(int(n), cap_now()), muted=False)
 
 
 # ---------- Saved settings: volume limits, per-app volume, schedules ----------
@@ -299,8 +317,8 @@ def cap_guard():
     while True:
         try:
             cap = cap_now()
-            if cap < 100 and power_state() == "on":
-                ok, st = get_state()
+            if cap < 100 and tv_is_on():
+                ok, st = seen_state()
                 if ok and st["volume"] > cap:
                     set_volume(cap)
         except Exception:
@@ -354,7 +372,7 @@ def cast_youtube(link):
     m = re.search(r"(?:youtu[.]be/|[?&]v=|/shorts/|/live/|/embed/)([A-Za-z0-9_-]{11})", link)
     if not m:
         return False, "that does not look like a YouTube video link"
-    if power_state() != "on":
+    if not tv_is_on():
         return False, "tv not on"
     if NOW.get("app_key") != "youtube":
         ok, msg = tv.app(apps()["youtube"][1])
@@ -416,12 +434,18 @@ def exclusive(fn, *args, background=False):
     if not MENU_BUSY.acquire(blocking=False):
         return False, "still working on the last one"
 
+    if not tv_is_on():
+        MENU_BUSY.release()
+        return False, "tv not on"
+
     def run():
+        ROUTINE.checked = True
         try:
             return fn(*args)
         except Exception as e:
             return False, f"{type(e).__name__}: {e}"
         finally:
+            ROUTINE.checked = False
             MENU_BUSY.release()
 
     if background:
@@ -438,22 +462,91 @@ def exclusive(fn, *args, background=False):
 NOW = {"app": None, "app_key": None, "running": [], "running_keys": []}
 
 
-def now_poller():
-    while True:
+SEEN = {"state": (0, False, "not read yet"),      # (when, ok, {volume, muted} or the error)
+        "apps": {},                               # app id -> (when, visible or None if it did not say, running)
+        "transport": (0, None)}                   # (when, the DLNA player's state)
+
+
+def seen_state():
+    at, ok, state = SEEN["state"]
+    return (ok, state) if time.time() - at <= 15 else (False, "no recent reading")
+
+
+def seen_transport():
+    at, state = SEEN["transport"]
+    if time.time() - at > 30:
+        raise OSError("the player state was not read")
+    return state
+
+
+def saw_sound(**change):
+    """What we just told the TV, so that the page does not show the old value until the next reading."""
+    at, ok, state = SEEN["state"]
+    if ok:
+        SEEN["state"] = (at, ok, {**state, **change})
+
+
+def read_app(app_id):
+    try:
+        st = jget(f"http://{TV_IP}:8001/api/v2/applications/{app_id}")
+        return bool(st.get("visible")), bool(st.get("running"))
+    except urllib.error.HTTPError:
+        return False, False         # not installed
+    except Exception:
+        return None, False          # no answer: never to be taken for "not on screen"
+
+
+def read_apps():
+    listed = apps()
+    ids = [i for _, i in listed.values()] + list(ALSO_WATCHED)
+    got = dict(zip(ids, POOL.map(read_app, ids)))
+    at = time.time()
+    SEEN["apps"] = {i: (at, visible, running) for i, (visible, running) in got.items()}
+    running = [k for k, (_, i) in listed.items() if got[i][1]]
+    front = next((k for k, (_, i) in listed.items() if got[i][0]), None)
+    NOW.update(app=listed[front][0] if front else None, app_key=front,
+               running=[listed[k][0] for k in running], running_keys=running)
+
+
+def monitor_step(now, due):
+    """The only thing that asks the TV anything on a schedule (except movie_ctl while a film plays)."""
+    if now >= due.get("power", 0):
+        due["power"] = now + 2
+        power_state()
+    on = tv_is_on()
+    if on != due.get("on"):
+        if "on" in due:
+            tv.drop()
+        due["on"] = on
+    if not on:
+        NOW.update(app=None, app_key=None, running=[], running_keys=[])
+        return
+    if now >= due.get("sound", 0):      # faster while a page is watching or the volume limit is active
+        due["sound"] = now + (1 if EVENTS.listeners else 2 if cap_now() < 100 else 5)
+        ok, state = get_state()
+        SEEN["state"] = (time.time(), ok, state)
+    if now >= due.get("apps", 0):
+        due["apps"] = now + 3
+        read_apps()
+    if now >= due.get("transport", 0):
+        due["transport"] = now + 10
         try:
-            fg, run = None, []
-            if power_state() == "on":
-                for key, st in app_statuses().items():
-                    if st.get("running"):
-                        run.append(key)
-                    if st.get("visible"):
-                        fg = key
-            listed = apps()
-            NOW.update(app=listed[fg][0] if fg else None, app_key=fg,
-                       running=[listed[k][0] for k in run], running_keys=run)
+            SEEN["transport"] = (time.time(), movie_ctl.position()[0])
         except Exception:
             pass
-        time.sleep(3)
+    if now >= due.get("ping", 0):
+        due["ping"] = now + 10
+        tv.ping()
+
+
+def monitor():
+    due = {}
+    while True:
+        try:
+            monitor_step(time.time(), due)
+        except Exception as e:
+            print(f"monitor: {e}", flush=True)
+        time.sleep(0.5)
 
 
 # ---------- Power-on guard: whenever the TV turns on (remote, SmartThings, anything),
@@ -468,11 +561,11 @@ def power_guard():
     last = None  # None at start, so restarting this server never launches anything
     while True:
         try:
-            st = power_state()
+            st = seen_power()
             if st == "on" and last not in (None, "on") and GUARD["on"] and not WAKE["active"]:
                 time.sleep(8)  # let the TV finish booting
                 for _ in range(5):
-                    if power_state() != "on" or not GUARD["on"] or WAKE["active"] or NOW["app_key"] or movie_ctl.CUR["busy"] or movie_ctl.CUR["id"]:
+                    if not tv_is_on() or not GUARD["on"] or WAKE["active"] or NOW["app_key"] or movie_ctl.CUR["busy"] or movie_ctl.CUR["id"]:
                         break
                     launch_app(DEFAULT_WAKE_APP)
                     time.sleep(6)
@@ -504,11 +597,11 @@ def log_idle(text):
 
 
 def app_visible(app_id):
-    """True or False; raises when the TV did not say, so that silence never counts as idle."""
-    try:
-        return bool(jget(f"http://{TV_IP}:8001/api/v2/applications/{app_id}").get("visible"))
-    except urllib.error.HTTPError:
-        return False        # not installed
+    """True or False from the monitor; raises when the TV did not say, so silence never counts as idle."""
+    at, visible, _ = SEEN["apps"].get(app_id, (0, None, False))
+    if visible is None or time.time() - at > 30:
+        raise OSError("the TV did not say which app is on screen")
+    return visible
 
 
 def warn_dip(state):
@@ -526,14 +619,14 @@ def warn_dip(state):
 
 def idle_step(now):
     """One look at the TV. Turns it off and returns True once it has been idle long enough."""
-    power = power_state()
+    power = seen_power()
     if power != "on":
         IDLE["gone"] = now if IDLE["gone"] is None else IDLE["gone"]
         if power == "standby" or now - IDLE["gone"] > 60:     # a short network hiccup does not restart the count
             IDLE.update(since=now, sound=None, paused=None, warned=None, why="TV not on")
         return False
     IDLE["gone"] = None
-    ok, state = get_state()
+    ok, state = seen_state()
     if not ok:
         IDLE["why"] = f"volume not read: {state}"
         return False
@@ -541,14 +634,14 @@ def idle_step(now):
     if IDLE["sound"] not in (None, sound):
         IDLE["since"] = now
     IDLE["sound"] = sound
-    transport = movie_ctl.position()[0]
+    transport = seen_transport()
     # loading or seeking counts as playing, but the TV can hang there for good
     IDLE["loading"] = (now if IDLE["loading"] is None else IDLE["loading"]) if transport == "TRANSITIONING" else None
     if movie_ctl.CUR["busy"] or transport == "PLAYING" or (IDLE["loading"] is not None and now - IDLE["loading"] < 300):
         IDLE.update(since=now, paused=None, warned=None, why="movie playing")
         return False
     ids = [i for _, i in apps().values()] + list(ALSO_WATCHED)
-    shown = [i for i, up in zip(ids, POOL.map(app_visible, ids)) if up]
+    shown = [i for i in ids if app_visible(i)]
     # a paused film left behind another app is not what is being watched
     paused = transport == "PAUSED_PLAYBACK" and not shown
     IDLE["paused"] = (now if IDLE["paused"] is None else IDLE["paused"]) if paused else None
@@ -739,7 +832,8 @@ class TV:
 
     def call(self, fn):
         """One try on the open socket, or one new connection; never a queue behind a TV that is not there."""
-        if POWER["state"] != "on":
+        checked = getattr(ROUTINE, "checked", False)
+        if not checked and not tv_is_on():
             return False, "tv not on"
         asked = time.time()
         if not self.lock.acquire(timeout=STALE_KEY):
@@ -750,6 +844,7 @@ class TV:
                 if not reused:
                     self._open()
                 fn(self.tv)
+                TV_SEEN["at"] = time.time()
                 return True, "ok"
             except Exception as e:  # stale socket, TV off, etc.
                 self._close()
@@ -758,6 +853,7 @@ class TV:
                 try:
                     self._open()
                     fn(self.tv)
+                    TV_SEEN["at"] = time.time()
                     return True, "ok"
                 except Exception as e:
                     self._close()
@@ -766,34 +862,31 @@ class TV:
         finally:
             self.lock.release()
 
-    def watchdog(self):
-        """Drop the socket whenever the TV leaves the 'on' state so a power
-        cycle never leaves us writing keys into a dead connection."""
-        last = None
-        while True:
-            st = power_state()
-            if (st != "on" and last == "on") or (st == "on" and last not in (None, "on")):
-                with self.lock:
-                    self._close()
-            last = st
-            time.sleep(2)
+    def drop(self):
+        """On every change between on and off, so keys are never written into a dead connection."""
+        if self.lock.acquire(timeout=5):
+            try:
+                self._close()
+            finally:
+                self.lock.release()
 
-    def keepalive(self):
+    def ping(self):
         """One persistent socket: ping it so it never sits idle (the TV silently loses the first key sent
         on an idle one), read whatever came back, and drop it if it is dead."""
-        while True:
-            time.sleep(10)
-            with self.lock:
-                if self.tv is None or self.tv.connection is None:
-                    continue
-                try:
-                    conn = self.tv.connection
-                    conn.ping()
-                    while conn.sock.pending() or select.select([conn.sock], [], [], 0.3)[0]:
-                        if conn.recv_data_frame(True)[0] == websocket.ABNF.OPCODE_CLOSE:
-                            raise OSError("closed by the TV")
-                except Exception:
-                    self._close()
+        if not self.lock.acquire(blocking=False):
+            return          # in use, so not idle
+        try:
+            if self.tv is None or self.tv.connection is None:
+                return
+            conn = self.tv.connection
+            conn.ping()
+            while conn.sock.pending() or select.select([conn.sock], [], [], 0.3)[0]:
+                if conn.recv_data_frame(True)[0] == websocket.ABNF.OPCODE_CLOSE:
+                    raise OSError("closed by the TV")
+        except Exception:
+            self._close()
+        finally:
+            self.lock.release()
 
     def key(self, k, expect=None):
         if k == "KEY_ENTER" and not gate_allows(expect):
@@ -819,7 +912,7 @@ tv = TV()
 def power_off():
     """KEY_POWER toggles, so press only while the TV is on, then confirm it really went off."""
     for _ in range(3):
-        if power_state() != "on":
+        if power_state() == "standby" or not tv_is_on():
             return True, "TV is off"
         with tv.lock:
             tv._close()
@@ -988,7 +1081,7 @@ def sleep_request(minutes):
     if minutes == 0 and _left("sleep"):
         ok, msg = set_sleep(0)     # the two timers never run together, so there is no TV timer to clear
         return ok, f"Server timer: {msg}"
-    if minutes in TV_SLEEP and power_state() == "on" and not movie_ctl.CUR["id"] and front_app():
+    if minutes in TV_SLEEP and tv_is_on() and not movie_ctl.CUR["id"] and front_app():
         set_sleep(0)   # never leave both timers running
         return exclusive(tv_sleep, minutes)
     ok, msg = set_sleep(minutes)
@@ -1034,7 +1127,7 @@ def run_preset(name, dry=False):
         steps.append("power off")
     if dry:
         return True, steps
-    if power_state() != "on":
+    if not tv_is_on():
         return False, "tv not on"
     try:
         if "sound" in p and SOUND_ENABLED and any(menu_context()):
@@ -1705,10 +1798,10 @@ async function post(url,body){try{const j=await (await fetch(url,{method:'POST',
 
 
 def play_movie(req):
-    if power_state() != "on":
+    if not tv_is_on():
         movie_ctl.CUR["busy"] = True  # keeps the power-on guard from opening YouTube over the movie
         try:
-            if not wake(app=None) and power_state() != "on":
+            if not wake(app=None) and not tv_is_on():
                 return False, "the TV did not turn on"
         finally:
             movie_ctl.CUR["busy"] = False
@@ -1717,10 +1810,10 @@ def play_movie(req):
 
 def cast_link(link):
     """DLNA through the Mac first; YouTube links can still go to the YouTube app if that fails."""
-    if power_state() != "on":
+    if not tv_is_on():
         movie_ctl.CUR["busy"] = True
         try:
-            if not wake(app=None) and power_state() != "on":
+            if not wake(app=None) and not tv_is_on():
                 return False, "the TV did not turn on"
         finally:
             movie_ctl.CUR["busy"] = False
@@ -1748,14 +1841,14 @@ def cast_later(link):
 
 
 def state_payload():
-    power = power_state()
+    power = seen_power()      # no TV call anywhere here: /state and SSE are served from the monitor
     base = {"power": power, "waking": WAKE["active"], "guard": GUARD["on"], "sleep_left": _left("sleep"), "ad_left": _left("ad")}
     base.update(cap_now=cap_now(), night=cap_now() < CONFIG["cap"], mac=time.time() - movie_ctl.HOST["seen"] <= 70,
                 reach=time.strftime("%d/%m %H:%M", time.localtime(REACH["since"])), reach_gap=REACH["gap"],
                 preset=LAST["preset"], sleep_set=LAST["sleep"] if time.time() < LAST["sleep_until"] else 0, ad_set=LAST["ad"])
     if power != "on":  # skip UPnP while the TV is off/standby
         return {"ok": False, "msg": "tv not on", **base}
-    ok, st = get_state()
+    ok, st = seen_state()
     return {"ok": ok, **base, "app": NOW["app"], "app_key": NOW["app_key"], "running": NOW["running"], "running_keys": NOW["running_keys"],
             "sleep_tv": bool(NOW["app_key"]) and not movie_ctl.CUR["id"], **(st if ok else {"msg": st})}
 
@@ -2062,9 +2155,7 @@ VERSION = {"server": file_hash("server.py"), "movie_ctl": file_hash("movie_ctl.p
 
 if __name__ == "__main__":
     print(f"Remote on http://{BIND}:{PORT}  (TV {TV_IP})", flush=True)
-    threading.Thread(target=tv.watchdog, daemon=True).start()
-    threading.Thread(target=tv.keepalive, daemon=True).start()
-    threading.Thread(target=now_poller, daemon=True).start()
+    threading.Thread(target=monitor, daemon=True).start()
     threading.Thread(target=publisher, daemon=True).start()
     threading.Thread(target=power_guard, daemon=True).start()
     threading.Thread(target=cap_guard, daemon=True).start()

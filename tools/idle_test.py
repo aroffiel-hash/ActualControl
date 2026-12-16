@@ -5,9 +5,9 @@ from ui_shots import load_server
 
 server = load_server(tempfile.mkdtemp())
 tv = {}
-server.power_state = lambda: tv["power"]
-server.get_state = lambda: (True, {"volume": tv["volume"], "muted": tv["muted"]})
-server.movie_ctl.position = lambda: (tv["transport"], 0, 0)
+server.seen_power = lambda: tv["power"]
+server.get_state = server.seen_state = lambda: (True, {"volume": tv["volume"], "muted": tv["muted"]})
+server.seen_transport = lambda: tv["transport"]
 server.movie_ctl.control = lambda a: tv["log"].append(a) or (True, "ok")
 server.app_visible = lambda i: i == tv["visible"]
 server.power_off = lambda: (tv["log"].append("off") or True, "TV is off")
