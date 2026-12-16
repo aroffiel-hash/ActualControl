@@ -9,3 +9,5 @@ resume.json
 cap/
 tools/golden/**/*.mp4
 tools/golden/probes/
+# proof and probe photos can show profile names: they stay on disk only
+tools/golden/**/*.jpg

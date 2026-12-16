@@ -5,9 +5,12 @@ Open: http://<this-mac-ip>:8765  (phone on the same Wi-Fi works)
 Hotkey-friendly:  curl -X POST http://127.0.0.1:8765/key/KEY_VOLDOWN
 """
 import base64
+import collections
+import hashlib
 import json
 import os
 import re
+import select
 import socket
 import ssl
 import threading
@@ -420,7 +423,41 @@ def wake(mute_after=False, timeout=60, app=None):
         WAKE["active"] = False
 
 
+# ---------- OK gate for unattended build runs ----------
+# While the file gate.on exists, no KEY_ENTER leaves this server until a build-time checker on
+# another machine approves it (GET /gate, POST /gate/<id>/ok). No checker polling = refused.
+# Without the file, which is normal use, this does nothing.
+GATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gate.on")
+GATE = {"id": 0, "pending": None, "answer": None, "polled": 0.0}
+GATE_CV = threading.Condition()
+
+
+def gate_allows(expect):
+    if not os.path.exists(GATE_FILE):
+        return True
+    with GATE_CV:
+        if time.time() - GATE["polled"] > 10:
+            return False
+        GATE["id"] += 1
+        GATE.update(pending={"id": GATE["id"], "expect": expect or "manual"}, answer=None)
+        GATE_CV.wait_for(lambda: GATE["answer"] is not None, 20)
+        ok, GATE["pending"] = GATE["answer"] is True, None
+        return ok
+
+
+def gate_answer(ident, answer):
+    with GATE_CV:
+        if not GATE["pending"] or GATE["pending"]["id"] != ident:
+            return False, "nothing waiting with that id"
+        GATE["answer"] = answer
+        GATE_CV.notify_all()
+        return True, "noted"
+
+
 # ---------- Persistent remote-channel connection ----------
+
+KEYLOG = collections.deque(maxlen=300)    # [sent, returned, key, ok]; read by the test tools
+
 
 class TV:
     """Holds one persistent connection; reconnects once on failure."""
@@ -428,7 +465,6 @@ class TV:
     def __init__(self):
         self.lock = threading.Lock()
         self.tv = None
-        self.used = 0.0
 
     def _open(self):
         self.tv = SamsungTVWS(host=TV_IP, port=8002, token_file=TOKEN_FILE,
@@ -446,9 +482,6 @@ class TV:
     def call(self, fn):
         with self.lock:
             err = "unknown"
-            if self.tv is not None and time.time() - self.used > 30:
-                self._close()
-            self.used = time.time()
             for _ in (1, 2):
                 try:
                     if self.tv is None:
@@ -472,8 +505,30 @@ class TV:
             last = st
             time.sleep(2)
 
-    def key(self, k):
-        return self.call(lambda tv: tv.send_key(k))
+    def keepalive(self):
+        """One persistent socket: ping it so it never sits idle (the TV silently loses the first key sent
+        on an idle one), read whatever came back, and drop it if it is dead."""
+        while True:
+            time.sleep(10)
+            with self.lock:
+                if self.tv is None or self.tv.connection is None:
+                    continue
+                try:
+                    conn = self.tv.connection
+                    conn.ping()
+                    while conn.sock.pending() or select.select([conn.sock], [], [], 0.3)[0]:
+                        if conn.recv_data_frame(True)[0] == websocket.ABNF.OPCODE_CLOSE:
+                            raise OSError("closed by the TV")
+                except Exception:
+                    self._close()
+
+    def key(self, k, expect=None):
+        if k == "KEY_ENTER" and not gate_allows(expect):
+            return False, "OK refused: the photo check did not pass"
+        start = time.time()
+        ok, msg = self.call(lambda tv: tv.send_key(k))
+        KEYLOG.append([start, time.time(), k, ok])
+        return ok, msg
 
     def app(self, app_id):
         # The REST launch works on this Tizen 6 set; the websocket launch is accepted but ignored.
@@ -505,10 +560,10 @@ def power_off():
 
 
 def press(seq):
-    """seq: list of (key, repeat, pause) sent to the TV in order."""
-    for k, n, pause in seq:
+    """seq: list of (key, repeat, pause[, expected screen for an OK]) sent in order."""
+    for k, n, pause, *expect in seq:
         for _ in range(n):
-            ok, msg = tv.key(k)
+            ok, msg = tv.key(k, *expect)
             if not ok:
                 return False, f"{k}: {msg}"
             time.sleep(pause)
@@ -545,44 +600,112 @@ def set_picture(name):
     wrapping, so four UPs reach the top; ENTER selects and closes it. Never sends KEY_HOME."""
     key = front_app()
     ok, msg = press([("KEY_PMODE", 1, 1.2), ("KEY_UP", 4, 0.5), ("KEY_DOWN", PICTURE[name], 0.5),
-                     ("KEY_ENTER", 1, 1.5)])
+                     ("KEY_ENTER", 1, 1.5, f"picture_list:{PICTURE[name]}")])
+    if not ok:
+        tv.key("KEY_RETURN")    # closes the picture list without selecting
+        time.sleep(1)
     settled, why = settle(key)
     return (ok and settled), (why if ok else msg)
+
+
+def switch_target(front):
+    """An app other than the front one, preferably already running in the background."""
+    first = "netflix" if front == "youtube" else "youtube"
+    for k in (first, "prime", "disney"):
+        try:
+            if k != front and jget(f"http://{TV_IP}:8001/api/v2/applications/{APPS[k][1]}").get("running"):
+                return k
+        except Exception:
+            continue
+    return first
+
+
+def open_and_wait(key):
+    tv.app(APPS[key][1])
+    for _ in range(10):
+        time.sleep(1)
+        if front_app() == key:
+            return True
+    return False
 
 
 def close_by_switching(key):
     """The only Home-free way found to close Settings: launch a different app, then the one that
     was in front. Launching the app already in front, RETURN and EXIT all leave something open."""
-    other = "netflix" if key == "youtube" else "youtube"
-    tv.app(APPS[other][1])
-    for _ in range(10):
-        time.sleep(1)
-        if front_app() == other:
-            break
+    open_and_wait(switch_target(key))
     time.sleep(2)
     return settle(key)
 
 
-# Off: 10-run test through the server set the wrong mode twice (dropped keys). Re-test after the
-# websocket fix (reader thread + ping) and only then switch on.
-SOUND_ENABLED = False
-
-
-def set_sound(name):
-    """Sound mode has no key, so this drives the Settings menu (tools/prove_sound.py). It needs a
-    known app in front to switch back to, so it refuses over a movie or the home screen."""
-    if not SOUND_ENABLED:
-        return False, "sound mode is switched off until key presses are reliable"
+def menu_context():
+    """(front app, DLNA movie being played or None). A menu routine needs one of the two."""
     key = front_app()
-    if not key:
-        return False, "open YouTube or another app first: sound mode cannot be changed over a movie"
-    ok, msg = press([("KEY_MENU", 1, 2.5), ("KEY_DOWN", 1, 1.2), ("KEY_RIGHT", 1, 1.2),
-                     ("KEY_UP", 4, 0.5), ("KEY_DOWN", 1, 1.2), ("KEY_ENTER", 1, 1.5),
-                     ("KEY_UP", 3, 0.5), ("KEY_DOWN", SOUND[name], 0.5), ("KEY_ENTER", 1, 1.5)])
-    closed, why = close_by_switching(key)
+    if key or not movie_ctl.CUR["id"]:
+        return key, None
+    state, pos, _dur = movie_ctl.position()
+    if state not in ("PLAYING", "PAUSED_PLAYBACK"):
+        return None, None
+    return None, {"id": movie_ctl.CUR["id"], "sub": movie_ctl.CUR["sub"], "pos": pos, "state": state}
+
+
+SOUND_ENABLED = os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sound.on"))
+
+
+def set_sound(name, restart_movie=True):
+    """Sound mode has no key, so this drives the Settings menu (tools/record_sound.py proves it)
+    and closes it by switching apps. Over a DLNA movie it saves the position and restarts there."""
+    if not SOUND_ENABLED:
+        return False, "sound mode is switched off until it passes its test"
+    key, movie = menu_context()
+    if not key and not movie:
+        return False, "open YouTube or another app, or play a movie, first"
+    if movie:
+        movie_ctl.save_resume(movie["id"], movie["pos"], 0 if movie["pos"] <= 30 else 10 ** 9)
+        movie_ctl.CUR["busy"] = True
+    try:
+        ok, msg = press([("KEY_MENU", 1, 2.5), ("KEY_DOWN", 1, 1.2), ("KEY_RIGHT", 1, 1.2),
+                         ("KEY_UP", 4, 0.5), ("KEY_DOWN", 1, 1.2), ("KEY_ENTER", 1, 1.5, "sound_row"),
+                         ("KEY_UP", 3, 0.5), ("KEY_DOWN", SOUND[name], 0.5),
+                         ("KEY_ENTER", 1, 1.5, f"sound_list:{SOUND[name]}")])
+        if key:
+            closed, why = close_by_switching(key)
+        else:
+            closed, why = open_and_wait(switch_target(None)), "the other app did not open"
+            time.sleep(2)
+            if restart_movie:
+                closed, why = movie_ctl.play(movie["id"], movie["sub"], movie["pos"])
+                if closed and movie["state"] == "PAUSED_PLAYBACK":
+                    movie_ctl.control("pause")
+    finally:
+        if movie:
+            movie_ctl.CUR["busy"] = False
     if ok and closed:
         return True, "sent, unverified"   # nothing can read the sound mode back
     return False, why if ok else msg
+
+
+# ---------- Sleep: the TV's own timer when an app is in front, else this server's ----------
+TV_SLEEP = {0: 0, 30: 1, 60: 2, 120: 3, 180: 4}   # minutes -> position in the Temporizador list
+
+
+def tv_sleep(minutes):
+    key = front_app()
+    i = TV_SLEEP[minutes]
+    ok, msg = press([("KEY_SLEEP", 1, 2.0), ("KEY_ENTER", 1, 1.5, "sleep_row"), ("KEY_UP", 4, 0.5),
+                     ("KEY_DOWN", i, 0.5), ("KEY_ENTER", 1, 1.5, f"sleep_list:{i}")])
+    closed, why = close_by_switching(key)
+    if not (ok and closed):
+        return False, why if ok else msg
+    what = f"off after {minutes} min" if minutes else "off"
+    return True, f"TV's own timer {what}: sent, unverified"
+
+
+def sleep_request(minutes):
+    if minutes in TV_SLEEP and power_state() == "on" and not movie_ctl.CUR["id"] and front_app():
+        set_sleep(0)   # never leave both timers running
+        return exclusive(tv_sleep, minutes)
+    ok, msg = set_sleep(minutes)
+    return ok, f"Server timer: {msg}"
 
 
 def launch_app(key):
@@ -600,7 +723,7 @@ def launch_app(key):
             time.sleep(12)
             if front_app() == "youtube" and MENU_BUSY.acquire(blocking=False):
                 try:
-                    press([("KEY_LEFT", 3, 0.8), ("KEY_ENTER", 1, 0.5)])
+                    press([("KEY_LEFT", 3, 0.8), ("KEY_ENTER", 1, 0.5, "profile")])
                 finally:
                     MENU_BUSY.release()
         threading.Thread(target=pick_profile, daemon=True).start()
@@ -610,10 +733,10 @@ def launch_app(key):
 def run_preset(name, dry=False):
     p = PRESETS[name]
     steps = []
+    if "sound" in p:
+        steps.append(f"sound {p['sound']}" + ("" if SOUND_ENABLED else " (skipped: switched off)"))
     if "picture" in p:
         steps.append(f"picture {p['picture']}")
-    if "sound" in p:
-        steps.append(f"sound {p['sound']} (skipped: switched off)")
     if "volume" in p:
         steps.append(f"volume {p['volume']}")
     if "mute" in p:
@@ -627,15 +750,15 @@ def run_preset(name, dry=False):
     if power_state() != "on":
         return False, "tv not on"
     try:
+        if "sound" in p and SOUND_ENABLED and any(menu_context()):
+            ok, msg = set_sound(p["sound"], restart_movie="app" not in p and not p.get("off"))
+            if not ok:
+                return False, msg
+            steps.append("sound sent, unverified")
         if "picture" in p:
             ok, msg = set_picture(p["picture"])
             if not ok:
                 return False, msg
-        if "sound" in p and SOUND_ENABLED and front_app():
-            ok, msg = set_sound(p["sound"])
-            if not ok:
-                return False, msg
-            steps.append("sound sent, unverified")
         if "volume" in p:
             set_volume(p["volume"])
         if "mute" in p:
@@ -1050,6 +1173,14 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"name": "TV Remote", "short_name": "TV", "start_url": "/",
                              "display": "standalone", "background_color": "#0b0d12",
                              "theme_color": "#0b0d12"})
+        elif path == "/version":
+            self._json(200, VERSION)
+        elif path == "/keylog":
+            self._json(200, {"ok": True, "keys": list(KEYLOG)})
+            KEYLOG.clear()
+        elif path == "/gate":
+            GATE["polled"] = time.time()
+            self._json(200, {"ok": True, "armed": os.path.exists(GATE_FILE), "pending": GATE["pending"]})
         elif path in ("/movies", "/movie/status"):
             try:
                 self._json(200, movie_ctl.listing() if path == "/movies" else movie_ctl.status())
@@ -1073,9 +1204,11 @@ class Handler(BaseHTTPRequestHandler):
         parts = path.strip("/").split("/")
         try:
             if len(parts) == 2 and parts[0] == "sleep" and parts[1].isdigit() and int(parts[1]) <= 600:
-                ok, msg = set_sleep(int(parts[1]))
+                ok, msg = sleep_request(int(parts[1]))
             elif len(parts) == 2 and parts[0] == "adbreak" and parts[1].isdigit() and int(parts[1]) <= 900:
                 ok, msg = set_adbreak(int(parts[1]))
+            elif len(parts) == 3 and parts[0] == "gate" and parts[1].isdigit() and parts[2] in ("ok", "no"):
+                ok, msg = gate_answer(int(parts[1]), parts[2] == "ok")
             elif len(parts) == 2 and parts[0] == "guard" and parts[1] in ("on", "off"):
                 GUARD["on"] = parts[1] == "on"
                 ok, msg = True, "guard " + parts[1]
@@ -1144,7 +1277,7 @@ class Handler(BaseHTTPRequestHandler):
             elif parts == ["key", "KEY_VOLUP"] and cap_now() < 100 and get_state()[1]["volume"] >= cap_now():
                 ok, msg = False, f"volume limit is {cap_now()}"
             elif len(parts) == 2 and parts[0] == "key" and (parts[1] in ALLOWED_KEYS or re.fullmatch(r"KEY_[A-Z0-9_]{1,30}", parts[1])):
-                ok, msg = tv.key(parts[1])
+                ok, msg = tv.key(parts[1], query[7:] if query.startswith("expect=") else None)
             elif len(parts) == 2 and parts[0] == "app" and parts[1] in APPS:
                 ok, msg = launch_app(parts[1])
                 if ok:
@@ -1159,9 +1292,19 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+def file_hash(name):
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()[:12]
+
+
+# what is actually running, read once at start: the deploy script compares it with what it pushed
+VERSION = {"server": file_hash("server.py"), "movie_ctl": file_hash("movie_ctl.py"), "started": time.time(), "pid": os.getpid()}
+
+
 if __name__ == "__main__":
     print(f"Remote on http://{BIND}:{PORT}  (TV {TV_IP})", flush=True)
     threading.Thread(target=tv.watchdog, daemon=True).start()
+    threading.Thread(target=tv.keepalive, daemon=True).start()
     threading.Thread(target=now_poller, daemon=True).start()
     threading.Thread(target=power_guard, daemon=True).start()
     threading.Thread(target=cap_guard, daemon=True).start()

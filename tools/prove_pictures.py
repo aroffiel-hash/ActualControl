@@ -8,7 +8,12 @@ MODES = ["dynamic", "standard", "natural", "movie", "filmmaker"]   # order of th
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "golden", "pmode_runs")
 
 
+# set by hand only after `touch gate.on` on the phone and an eyes.Approver is running
+GATE_ARMED = "/nonexistent"
+
+
 def key(name, wait=0.5):
+    assert name != "KEY_ENTER" or os.path.exists(GATE_ARMED), "OK only with the gate armed"
     urllib.request.urlopen(urllib.request.Request(f"{BASE}/key/{name}", method="POST"), timeout=10).read()
     time.sleep(wait)
 

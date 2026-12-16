@@ -11,6 +11,9 @@ PHONE = "u0_a209@127.0.0.1"
 # Screen area in the frame scaled to 1600 px wide: (x, y, width, height). The phone lies sideways.
 # Redo this if the phone or TV is moved.
 SCREEN = (560, 565, 630, 1105)
+# Every still comes out as a W x H frame in the coordinates the checks use (fitted once on this backend).
+W, H = 1140, 660
+FRAME = "scale=1231:698,crop=1140:660:47:24"
 
 
 def grab(out):
@@ -29,8 +32,218 @@ def grab(out):
         subprocess.run(["scp", "-q", *SSH_OPTS, f"{PHONE}:cap/eye.jpg", raw], check=True, timeout=60)
         x, y, w, h = SCREEN
         subprocess.run(["/opt/homebrew/bin/ffmpeg", "-v", "error", "-y", "-i", raw, "-vf",
-                        f"scale=1600:-1,crop={w}:{h}:{x}:{y},transpose=2,scale=960:-1", "-q:v", "3", out],
+                        f"scale=1600:-1,crop={w}:{h}:{x}:{y},transpose=2,{FRAME}", "-q:v", "2", out],
                        check=True, timeout=60)
+
+
+# ---------- The OK gate: no KEY_ENTER without a passing look at the screen ----------
+# Termux stills only (about 5 s each); the camera app must be closed.
+import json, threading, time, urllib.request
+
+SERVER = "http://192.168.1.81:8765"
+REFS = os.path.join(ROOT, "tools", "golden", "gate_refs")
+
+
+def screen():
+    """A fresh still as raw RGB, W x H."""
+    with tempfile.TemporaryDirectory() as tmp:
+        still = os.path.join(tmp, "still.jpg")
+        grab(still)
+        return load(still)
+
+
+def load(path):
+    raw = subprocess.run(["/opt/homebrew/bin/ffmpeg", "-v", "error", "-i", path, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+                         check=True, capture_output=True, timeout=30).stdout
+    assert len(raw) == W * H * 3, "unexpected frame size"
+    return raw
+
+
+def save(frame, path):
+    subprocess.run(["/opt/homebrew/bin/ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                    "-s", f"{W}x{H}", "-i", "pipe:0", "-frames:v", "1", path], input=frame, check=True, timeout=30)
+
+
+def pixels(frame, box):
+    x0, y0, x1, y1 = box
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            i = (y * W + x) * 3
+            yield frame[i], frame[i + 1], frame[i + 2]
+
+
+def share(frame, box, test):
+    hits = [test(*p) for p in pixels(frame, box)]
+    return sum(hits) / len(hits)
+
+
+def white(frame, box):
+    return share(frame, box, lambda r, g, b: min(r, g, b) > 170) > 0.8
+
+
+def blue(frame, box):
+    return share(frame, box, lambda r, g, b: b > r + 40) > 0.85
+
+
+def locate(frame, name, box, reach=(-40, 80, 40)):
+    """Find a saved heading near box. Returns its (dx, dy) shift, or None if it is not there."""
+    with open(os.path.join(REFS, name + ".mask"), "rb") as f:
+        want = f.read()
+    x0, y0, x1, y1 = box
+    w, h = x1 - x0, y1 - y0
+    left, right, updown = reach     # recording shifts the preview sideways by 40-50 px
+    big = bytes(min(p) > 170 for p in pixels(frame, (x0 + left, y0 - updown, x1 + right, y1 + updown)))
+    stride, wanted = w + right - left, int.from_bytes(want, "big")
+    count = bin(wanted).count("1")
+    best = (0.0, None)
+    for dy in range(-updown, updown + 1, 2):
+        for dx in range(left, right + 1, 2):
+            start = (dy + updown) * stride + dx - left
+            got = int.from_bytes(b"".join(big[start + r * stride:start + r * stride + w] for r in range(h)), "big")
+            both = bin(got & wanted).count("1")
+            either = count + bin(got).count("1") - both
+            if either and both / either > best[0]:
+                best = (both / either, (dx, dy))
+    return best[1] if best[0] > 0.5 else None
+
+
+def moved(box, shift):
+    return box[0] + shift[0], box[1] + shift[1], box[2] + shift[0], box[3] + shift[1]
+
+
+def save_title(frame, name, box):
+    os.makedirs(REFS, exist_ok=True)
+    with open(os.path.join(REFS, name + ".mask"), "wb") as f:
+        f.write(bytes(min(p) > 170 for p in pixels(frame, box)))
+
+
+CHECKS = {}     # kind -> (frame, index) -> "pass" | "fail" | "unreadable"; anything unknown fails
+
+
+def verdict(expect, frame):
+    kind, _, index = expect.partition(":")
+    check = CHECKS.get(kind)
+    return check(frame, int(index or 0)) if check else "fail"
+
+
+def passes(expect, frame):
+    return verdict(expect, frame) == "pass"
+
+
+SOUND_TITLE = (300, 118, 405, 168)
+
+
+# Every check has three outcomes: pass, fail, unreadable. Only "pass" lets an ENTER through.
+# A washed-out frame must be unreadable, so brightness alone never passes: the list's structure has to be there.
+OUTSIDE = [(325, 385, 700, 500), (840, 200, 990, 500)]        # blank panel that is never highlighted
+# Sound menu rows, as (box holding the row's text, blank part of the row used to tell whether it is highlighted)
+ROWS = [((315, 183, 775, 208), (500, 185, 640, 208)),          # Salida del sonido
+        ((295, 232, 800, 256), (460, 232, 640, 256)),          # Modo de Sonido
+        ((312, 278, 650, 300), (680, 278, 780, 300)),          # Wi-Fi speaker setup (dimmed)
+        ((310, 325, 492, 348), (600, 325, 780, 348))]          # Configuracion experta
+ITEMS = [((580, y, 745, y + 24), (739, y, 766, y + 24)) for y in (231, 278, 325)]    # the mode popup
+
+
+def reds(frame, box):
+    return sorted(p[0] for p in pixels(frame, box))
+
+
+def has_text(frame, box):
+    values = reds(frame, box)
+    middle = values[len(values) // 2]
+    return sum(abs(v - middle) > 25 for v in values) / len(values) >= 0.02
+
+
+def saturated(frame, boxes):
+    px = [p for b in boxes for p in pixels(frame, b)]
+    return sum(min(p) >= 250 for p in px) / len(px)
+
+
+def is_bar(frame, at, bar):
+    """The highlight itself, by shape: white just inside all of its top and bottom, darker just outside all four
+    sides. Its text is not required: the camera clips the highlighted row when the scene behind is dark."""
+    x0, y0, x1, y1 = moved(bar, at)
+    inside = [(x0 + 8, y0 + 3, x1 - 8, y0 + 7), (x0 + 8, y1 - 7, x1 - 8, y1 - 3)]
+    outside = [(x0 + 170, y0 - 9, x0 + 350 if x1 - x0 > 400 else x1 - 30, y0 - 5), (x0 + 30, y1 + 5, x1 - 30, y1 + 9),
+               (x0 - 10, y0 + 10, x0 - 5, y1 - 10), (x1 + 5, y0 + 10, x1 + 10, y1 - 10)]
+    if x1 - x0 <= 400:      # popup item: its neighbours touch it above and below
+        outside[0], outside[1] = (x0 + 20, y0 - 9, x1 - 20, y0 - 5), (x0 + 20, y1 + 5, x1 - 20, y1 + 9)
+    return (all(share(frame, b, lambda r, g, bl: r >= 225) > 0.95 for b in inside)
+            and all(sum(reds(frame, b)) / len(reds(frame, b)) <= 194 for b in outside))
+
+
+def judge_rows(frame, at, rows, focus, bar):
+    """Exactly the expected row is above the focus threshold, shaped like the highlight; every other row is
+    at most 194 and has its text."""
+    others = [moved(blank, at) for i, (_, blank) in enumerate(rows) if i != focus]
+    if saturated(frame, [moved(b, at) for b in OUTSIDE] + others) > 0.05:
+        return "unreadable"
+    level = [sum(reds(frame, moved(blank, at))) / len(reds(frame, moved(blank, at))) for _, blank in rows]
+    if any(194 < v < 225 for v in level) or not all(has_text(frame, moved(t, at)) for i, (t, _) in enumerate(rows) if i != focus):
+        return "unreadable"
+    ok = [v >= 225 for v in level] == [i == focus for i in range(len(rows))] and is_bar(frame, at, bar)
+    return "pass" if ok else "fail"
+
+
+ROW_BARS = {0: (290, 171, 802, 217), 1: (290, 218, 802, 264)}
+ITEM_BARS = [(570, 219 + 47 * i, 794, 266 + 47 * i) for i in range(3)]
+
+
+def sound_row(frame, _index):
+    at = locate(frame, "sonido", SOUND_TITLE)
+    return judge_rows(frame, at, ROWS, 1, ROW_BARS[1]) if at else "fail"
+
+
+def sound_value(frame, _index):
+    """The read-back view: highlight parked on the row above, so the mode row is plain text."""
+    at = locate(frame, "sonido", SOUND_TITLE)
+    return judge_rows(frame, at, ROWS, 0, ROW_BARS[0]) if at else "fail"
+
+
+def sound_list(frame, index):
+    at = locate(frame, "sonido", SOUND_TITLE)
+    if not at or white(frame, moved((460, 232, 540, 256), at)):     # row still white = list not open
+        return "fail"
+    return judge_rows(frame, at, ITEMS, index, ITEM_BARS[index])
+
+
+CHECKS["sound_row"] = sound_row
+CHECKS["sound_value"] = sound_value
+CHECKS["sound_list"] = sound_list
+
+
+class Approver:
+    """Answers the server's gate from the camera preview while the block runs."""
+
+    def __init__(self, logdir):
+        self.logdir, self.stop, self.log = logdir, threading.Event(), []
+
+    def __enter__(self):
+        os.makedirs(self.logdir, exist_ok=True)
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+        time.sleep(1.5)
+        return self
+
+    def __exit__(self, *exc):
+        self.stop.set()
+        self.thread.join(30)
+
+    def run(self):
+        while not self.stop.is_set():
+            try:
+                pending = json.load(urllib.request.urlopen(SERVER + "/gate", timeout=5))["pending"]
+                if pending:
+                    frame = screen()
+                    ok = passes(pending["expect"], frame)
+                    urllib.request.urlopen(urllib.request.Request(
+                        f"{SERVER}/gate/{pending['id']}/{'ok' if ok else 'no'}", method="POST"), timeout=5).read()
+                    name = f"{time.strftime('%H%M%S')}_{pending['expect'].replace(':', '')}_{'ok' if ok else 'REFUSED'}.jpg"
+                    save(frame, os.path.join(self.logdir, name))
+                    self.log.append((pending["expect"], ok))
+            except Exception as e:
+                self.log.append(("checker error: " + str(e), False))
+            time.sleep(0.5)
 
 
 if __name__ == "__main__":

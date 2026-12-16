@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """BUILD-TIME ONLY: prove the fixed KEY_SLEEP sequence for the TV's countdown timer. Ends on Off."""
+raise SystemExit("retired: sends OK without a photo check; use eyes.Approver with the server routes")
 import os
 import eyes
 from prove_pictures import key

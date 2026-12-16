@@ -6,6 +6,13 @@ The TV may read videos and subtitles; the phone remote may list and prepare them
 import glob, hashlib, json, os, re, subprocess, sys, threading, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+
+class QuietServer(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        # the TV drops range requests mid-transfer when it seeks; that is not worth a traceback
+        if not isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError)):
+            super().handle_error(request, client_address)
+
 TV_IP, PHONE_IP, PHONE = "192.168.1.84", "192.168.1.81", "http://192.168.1.81:8765"
 PORT = 8767
 ROOTS = [os.path.expanduser("~/Downloads"), os.path.expanduser("~/Movies")]
@@ -255,7 +262,7 @@ if __name__ == "__main__":
             r = post(PHONE + "/movie/play", json.dumps({"id": r["id"], "sub": "auto"}))
         print(r.get("msg", "ok"))
         sys.exit(0 if r["ok"] else 1)
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), H)
+    server = QuietServer(("0.0.0.0", PORT), H)
     threading.Thread(target=hello, daemon=True).start()
     print("Movie sharing is on. Keep this window open; close it to stop sharing.", flush=True)
     server.serve_forever()
