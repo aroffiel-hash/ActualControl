@@ -95,3 +95,27 @@ MP3 decodes in about 3 s, and a 130 s YouTube AAC in about 10 s after a 3 s fetc
 
 Butterchurn is CPU-bound (its equations run in JS), so no preset holds 24 fps. Canvas 2D isn't steady either, so
 visualizers should be WebGL. Details: docs/reports/tv_round_5.txt.
+
+## Round 6
+
+Ambient after the round 5 decisions (60 s each, photos docs/photos/ambient/7_plasma_dithered.jpg, 8_trails_gpu.jpg):
+
+| Scene | Resolution | fps (min) | JS busy | Verdict |
+|---|---|---|---|---|
+| Interference + dither | 960x540 | 59.5 (58.8) | 3.2% | Bands gone; tile added. |
+| Trails, GPU particles (8192) | 960x540 | 58.2 (56.6) | 3.9% | Was 54%; tile added. |
+
+Music visualizers (same track, photos at t = 44 s, docs/photos/music/r6_*):
+
+| Visualizer | Canvas | fps (min) | JS busy |
+|---|---|---|---|
+| Milkdrop, 8 presets | 960x540 | 53.5-57.5 (50.4-57.4) | 11-15% |
+| Alchemy, 2 presets | 960x540 | 55.0-56.2 (54-55) | 10-11% |
+| Dot Plane, 5 presets | 1280x720 | 57.0-58.1 (55.8-57.5) | 8-10% |
+| Dot Plane Fuzz | 1280x720 | 43.5 (41.7) | 9% |
+| Bars and Waves | 1280x720 | 47.4 (37.2) | 13% |
+| Battery | 1280x720 | 45.0 (44.8) | 17% |
+| Ambience | 960x540 | 55.9 (54.4) | 10% |
+
+Audio decode on the TV, per 10 s segment: decodeAudioData WAV 1.9 s, FLAC 11.5 s then "EncodingError"; our JS WAV
+reader 40 ms. AAC segments decoded one by one click at every join (sample step 2780 at the join, 183 inside).

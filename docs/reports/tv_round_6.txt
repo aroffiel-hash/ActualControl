@@ -1,0 +1,123 @@
+ROUND 6  (17 Dec 2026)  Round 5 decisions: ambient tiles, Music mode built, visualizers, Screen section
+
+RESULT
+- Music mode is built and works end to end on the TV: a YouTube link, a phone file or a Mac file plays through the TV
+  app with a visualizer on screen. Ten transport checks pass (below). Paste to sound on a new track: 6.6 s.
+- 19 visualizer presets in 6 modules, all WebGL, all at or above 24 fps (lowest 43.5). None needed a lower resolution.
+- Ambient tiles: Ink, Lava lamp, Stars as decided, plus Interference (banding gone after the dither) and Trails
+  (moved to the GPU: JS time per frame 54% -> 3.9%). Fluid is not a tile; the photo is there for the owner.
+- New "Screen" section on the remote for everything the TV app draws (ambient row + music), between Movies and Timers.
+- The TV stayed muted at volume 10 the whole time.
+
+1. AMBIENT DECISIONS
+  scene          resolution  fps (min)    JS busy  result
+  Interference   960x540     59.5 (58.8)  3.2%     dither added; the vertical bands are gone on the panel -> tile
+  Trails (GPU)   960x540     58.2 (56.6)  3.9%     particles now live in a texture (8192); was 54% -> tile
+  Fluid          s128/d512   32.5 (30.7)  -        not a tile; owner decides from docs/photos/ambient/6_fluid_s128_d512.jpg
+  Photos: docs/photos/ambient/7_plasma_dithered.jpg (compare 2_plasma.jpg), 8_trails_gpu.jpg.
+  Note: the faint horizontal ripple in the new Interference photo is the camera against the panel's pixel rows
+  (moire); it moves with the camera angle, the vertical bands of round 5 did not.
+
+2. MUSIC MODE: AUDIO PATH
+  phone: yt-dlp (the Mac extracts the URL in ~1.9 s; the phone itself takes ~20 s and is the fallback)
+         -> ffmpeg -f segment, 10 s segments, cut while downloading -> /music/seg/<key>/<n> (404 until cut)
+  TV:    fetches ahead (1 in flight before first sound, then 2), decodes, schedules AudioBufferSourceNodes
+         back to back on the AudioContext clock -> gain -> AnalyserNode -> speakers. Seek = jump to segment N.
+  Changed from the brief, with the reason:
+  - Segments are WAV (PCM), not AAC. Measured: AAC segments decoded one by one carry encoder padding, so each join
+    jumps (largest sample step at a join 2780 vs 183 inside a segment: an audible click every 10 s) and the
+    lengths drift (10.0078 s). WAV joins are exact (step 182 at the join, 182 inside). FLAC was tried too: the TV
+    took 11.5 s per segment and then failed ("EncodingError").
+  - The TV decodes WAV in JS (40 ms per segment) instead of decodeAudioData (1.9 s per segment on this TV).
+  Latency (tools/music_latency.py, tools/music_check.py):
+    new track, Music already on screen ........ ~2.8 s (estimate from the parts below)
+    new track, TV app had to load Music ....... 6.56 s paste to sound (Mac URL 1.92 s, first segment 2.73 s,
+                                                TV load to sound 0.76 s; the rest is the scene starting)
+    track already cut ........................ 0.82 s paste to sound
+  The first segment exists at 2.7 s, inside the ~3 s target.
+
+3. MUSIC MODE: CHECKS ON THE TV (tools/music_check.py, uncached track XhCARou6mRI, all PASS)
+  fresh track plays ............ 13.2 s wall time incl. the check's polling; latency as above
+  joins without underruns ...... 0 underruns over 25 s (3 joins)
+  pause holds .................. t stayed 25.7 for 3 s
+  play resumes ................. t 29.4
+  seek to 40 s ................. t 42.5 four seconds later
+  queue of 3 ................... YouTube, phone file, Mac file
+  next -> phone file ........... plays
+  next -> Mac file ............. plays
+  prev -> phone file ........... plays
+  end of track ................. advances to the next by itself
+  Idle-off: audio playing counts as something playing; paused uses the normal app rule (idle_test 18/18).
+
+4. VISUALIZERS (same track "Monkeys Spinning Monkeys", every photo at t = 44 s; fps over 12 s; JS busy %)
+  module     preset            canvas     fps (min)     busy
+  Milkdrop   Liquid            960x540    53.5 (50.4)   14.8   blue/red liquid warp (the Milkdrop reference)
+  Milkdrop   Ember             960x540    56.1 (54.1)   13.0
+  Milkdrop   Tunnel            960x540    56.4 (56.0)   13.9
+  Milkdrop   Vortex            960x540    56.0 (55.2)   13.9
+  Milkdrop   Rain              960x540    57.5 (57.4)   11.9
+  Milkdrop   Kaleido           960x540    56.8 (56.6)   12.1
+  Milkdrop   Breath            960x540    57.4 (57.2)   11.3
+  Milkdrop   Radial            960x540    55.6 (55.4)   13.2   radial zoom + white scope (the Alchemy reference)
+  Alchemy    Ring              960x540    55.0 (54.0)   11.2
+  Alchemy    Line              960x540    56.2 (55.0)    9.8
+  Dot Plane  Clockwise         1280x720   57.5 (56.0)    8.7
+  Dot Plane  CounterClockwise  1280x720   57.2 (56.5)    9.4
+  Dot Plane  Static            1280x720   57.6 (55.8)    8.4
+  Dot Plane  Dots              1280x720   58.1 (57.5)    9.6
+  Dot Plane  Fuzz              1280x720   43.5 (41.7)    9.1   lowest; feedback pass on top of 8192 points
+  Dot Plane  The Shakes        1280x720   57.0 (56.6)    8.6
+  Bars and Waves               1280x720   47.4 (37.2)   12.9
+  Battery                      1280x720   45.0 (44.8)   16.8
+  Ambience                     960x540    55.9 (54.4)   10.1
+  Nothing is under 24 fps, so nothing was lowered or dropped. Auto-rotate (1/2/5/10 min) and the beat change
+  (bass held 0.4 s above 1.4x its average, at least 20 s after the last change) are in; both can be turned off.
+  Photos: docs/photos/music/r6_all_19_presets_sheet.jpg (all 19) and one per module (r6_*.jpg).
+  Bug found while measuring: Bars and Waves was black on the TV (a GLSL name clash the Mac allows and the TV
+  rejects). Fixed; it is the 47.4 above.
+
+5. REFERENCES VS OURS
+  ~/Downloads/dot_plane/ holds no images: it holds six Winamp AVS preset files (.avs). I decoded them and built one
+  Dot Plane preset per file from their numbers (rotation speed, tilt, the same five colours, and their extras):
+    Clockwise (rot -4, tilt -36), CounterClockwise (+3, -54), Static (0, -29), Dots (grain + mosaic on beat),
+    Fuzz (roto-blitter feedback), The Shakes (grain + the file's own shake: x=sin(d)*1.4, y=1.4*cos(d), d+=2 on beat).
+  So there are no picture pairs for these: the comparison is parameter for parameter.
+  The two shots the owner sent (Winamp Milkdrop blue/red, WMP Alchemy) are not on this Mac. Milkdrop "Liquid" and
+  "Radial" plus Alchemy "Ring"/"Line" are tuned from the description. Owner action: put the two shots in
+  ~/Downloads/dot_plane/ and I will make side-by-side pairs and tune the two presets against them.
+  What can't be reproduced and why: real Milkdrop presets (per-pixel equations in JS were exactly what made
+  Butterchurn CPU-bound in round 5); AVS "Mosaic" and "Grain" are approximated in one post shader.
+
+6. SCREEN SECTION (remote)
+  Between "Movies on the Mac" and the timers. Nothing else on the page moved.
+  - Status line on top, from what the TV app reports: "Screen: Lava lamp · 58 fps",
+    "Screen: Music · Dot Plane · 0:31 / 2:10", or "Screen: not showing".
+  - Folds to that one line when the TV app is not drawing; opens by itself when it is.
+  - Ambient row: Ink, Lava lamp, Stars, Interference, Trails, each with a thumbnail cut from its panel photo
+    (5-30 KB, cached for 30 days, versioned). Tap = launch (REST launch of the TV app + scene message). Tap the active
+    one = back to the previous app (tested: YouTube -> Trails -> tap -> YouTube). Green ring on the active tile.
+  - Brightness slider; "Rotate scenes" never/10/20/30/60 min. Tested at 1 min: Lava -> Stars after 60 s, and the
+    idle-off clock kept counting through the switch (rotation is not a key press, so it doesn't keep the TV on).
+  - Music card moved in: search/paste, queue, now playing with thumbnail, Prev / Play-Pause / Next / Leave, seek,
+    volume, then visualizer chips with thumbnails: Milkdrop, Alchemy, Dot Plane, Bars and Waves, Battery, Ambience.
+    A chip with presets opens its preset list; a second tap folds it. Rotate interval, beat change, title on screen.
+  - Tiles come from config.json "screen" (first filled from screen.default.json): name, scene id, thumbnail.
+    Scene ids and presets come from tv-app/scenes/manifest.json, which deploy.sh copies to the phone.
+    Adding a scene = one file in tv-app/scenes/ambient/ (or music/), one manifest line, one config tile.
+  - Files: tv-app/scenes/ambient/*.html (one per scene), tv-app/scenes/music/<one per visualizer>.js plus
+    engine.js and feedback.js; music/index.html loads the visualizers listed in the manifest.
+  Screenshots (WebKit, phone size): docs/photos/screen/1_page_collapsed.jpg, 2_page_lava.jpg, 3_page_music.jpg.
+  Panel while switching Lava lamp -> Stars -> Music/Dot Plane: docs/photos/screen/4_tv_lava_stars_dotplane.jpg.
+
+BUILT / CHANGED THIS ROUND
+  server.py: Music backend (segments, queue, state, Mac/phone sources, idle rule), Screen section, ambient rotation,
+    /screen/state, /thumb/<id>.jpg. movie_share.py: /api/audiourl, /api/music, /a/<id>.
+  tv-app 1.0.21: music engine + 6 visualizer modules, scenes moved to ambient/ and music/, manifest.
+  tools: music_latency.py, music_check.py, probe_music.py, make_thumbs.py, pageshot.swift (all build-time only).
+  Tests: idle_test 18/18, monitor_test 19/19.
+
+OPEN / FOR THE OWNER
+  - Look at the photos: which visualizer presets to keep, and whether Fluid gets a tile.
+  - The two reference shots (Milkdrop, Alchemy), to make real side-by-side pairs.
+  - Phone music folder ~/storage/shared/Music needs termux-setup-storage (a permission prompt on the phone);
+    until then only ~/tv/music on the phone is listed. Not done: it needs your OK on the phone.
