@@ -64,3 +64,13 @@ Not yet tried with a real reboot.
 4. On the Mac run `tools/deploy.sh`; it should say "deploying over Wi-Fi".
 5. On the Mac, start movie sharing; the health strip should show Mac with a green dot.
 6. Heartbeat: it is off while the file tv/heartbeat.off exists.
+
+## Power-cycle test (not run yet)
+
+Start `python3 tools/reboot_check.py` on the Mac first, then have the owner power-cycle the phone and **unlock it
+once** (Termux:Boot only runs after the first unlock). The script times: the network coming back, port 8765,
+GET /health (must be within 2 minutes of the network coming back), the Wi-Fi sshd (tvdoor) on :8022, run.sh and one
+server process, the heartbeat log written since boot, and, if the phone is on USB, a camera still to compare with
+tools/golden/tv_off_reference.jpg (TV off, phone in the same spot).
+
+Time to ready: *to be filled in after the test*.

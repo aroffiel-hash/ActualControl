@@ -74,7 +74,7 @@ def hello(ip, port):
 
 def mac(path, body=None, timeout=60):
     if not HOST["base"] or time.time() - HOST["seen"] > 70:
-        raise RuntimeError("the Mac is not sharing movies (open Start Movie Sharing on it)")
+        raise RuntimeError("the Mac is not sharing movies (is it awake? run Restart Movie Sharing on it)")
     with urllib.request.urlopen(HOST["base"] + path, data=body, timeout=timeout) as r:
         return json.load(r)
 

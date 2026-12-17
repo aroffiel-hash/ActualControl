@@ -1727,7 +1727,7 @@ const applyPick=()=>{$('mvpick').hidden=!mvOk||!(playing||mvOpen);$('mvmore').hi
 $('mvmore').onclick=()=>{mvOpen=!mvOpen;applyPick()};
 function mvShare(ok,msg){
   mvOk=ok;applyPick();
-  $('mvmsg').textContent=ok?msg:'Mac not sharing. Start Movie Sharing on it.';
+  $('mvmsg').textContent=ok?msg:'Mac not sharing. Is it awake? Run Restart Movie Sharing on it.';
 }
 const leftText=s=>s>=3600?Math.floor(s/3600)+'h '+String(Math.floor(s%3600/60)).padStart(2,'0')+'m left':Math.max(1,Math.round(s/60))+'m left';
 function drawContinue(){   // one line: title · quality · subtitles · time left, and a button

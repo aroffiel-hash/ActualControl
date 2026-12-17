@@ -6,7 +6,7 @@ CSS + small JS on the existing page unless marked [server]. No framework, no bui
 2. "Now on" line: only "Now on: <app>" or "Home screen". "Running in background" becomes a small dot on app tiles. No truncation.
 3. Volume: when cap_now < 100, show it next to the number ("24 · max 30 tonight"). Big number becomes a vertical drag target once server-side hold/repeat exists.
 4. Movie titles: parse scene name once (title, year, resolution, audio): "Paper Tiger (2026)" + subline "1080p · DDP5.1 · English SDH". No file name in now-playing; show elapsed / total, remaining, "ends at HH:MM".
-5. Movie idle: Mac not sharing -> only "Mac not sharing. Start Movie Sharing on it." Nothing playing -> transport row hidden.
+5. Movie idle: Mac not sharing -> only "Mac not sharing. Is it awake? Run Restart Movie Sharing on it." Nothing playing -> transport row hidden.
 6. Send to TV: [server] text box only between ms.remote.imeStart and imeEnd. "Paste & play" on YouTube field (navigator.clipboard.readText on tap), fall back to field + Play.
 7. Presets: one-line subtitle from dry-run endpoint ("Película · Adaptable · vol 25 · Netflix"). [server] track last mode set; chip + green ring on active preset.
 8. Timers: running choice looks selected; "Off"/"End" clearly the way out; countdown stays.
