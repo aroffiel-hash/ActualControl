@@ -4,7 +4,7 @@
 window.Feedback = function (G) {
   var gl = G.gl, W = G.W, H = G.H, a = G.fbo(W, H), b = G.fbo(W, H);
   var warp = G.prog(G.VS, 'precision highp float; varying vec2 v; uniform sampler2D s; uniform vec2 px;\n' +
-    'uniform float zoom, rot, swirl, dx, dy, warp, wt, decay, blur, hue, mirror, asp, cx, cy, fade;\n' +
+    'uniform float zoom, rot, swirl, dx, dy, warp, wt, decay, blur, hue, mirror, asp, cx, cy, fade, bga; uniform vec3 bg;\n' +
     'void main(){\n' +
     '  vec2 c = vec2(cx, cy), p = (v - c) * vec2(asp, 1.);\n' +
     '  if (mirror > .5) p = abs(p);\n' +
@@ -18,7 +18,8 @@ window.Feedback = function (G) {
     '                                      texture2D(s, u + vec2(0., px.y)).rgb + texture2D(s, u - vec2(0., px.y)).rgb), blur);\n' +
     '  if (hue != 0.) { vec3 k = vec3(.57735); float c = cos(hue), sn = sin(hue); col = col * c + cross(k, col) * sn + k * dot(k, col) * (1. - c); }\n' +   // true hue rotation (Rodrigues about grey), keeps saturation
     '  if (u.x < 0. || u.x > 1. || u.y < 0. || u.y > 1.) col *= fade;\n' +
-    '  gl_FragColor = vec4(max(col * decay - 1.2/255., 0.), 1.);\n' +
+    '  gl_FragColor = vec4(mix(max(col * decay - 1.2/255., 0.), bg, bga), 1.);\n' +   // bga > 0: empty areas drift to bg
+
     '}');
   var line = G.prog('attribute vec2 a; uniform float ps; void main(){ gl_Position = vec4(a, 0., 1.); gl_PointSize = ps; }',
     'precision mediump float; uniform vec4 col; uniform float round;\n' +
@@ -26,18 +27,20 @@ window.Feedback = function (G) {
   var buf = new Float32Array(4096 * 2);
   var F = {
     src: a, dst: b,
-    // o: {zoom, rot, swirl, dx, dy, warp, wt, decay, blur, hue, mirror, cx, cy, fade}
+    // o: {zoom, rot, swirl, dx, dy, warp, wt, decay, blur, hue, mirror, cx, cy, fade, bg: [r,g,b], bga}
     step: function (o) {
       G.target(F.dst);
       warp.use().tex('s', 0, F.src.tex).set('px', 1 / W, 1 / H).set('asp', W / H)
         .set('zoom', o.zoom || 1).set('rot', o.rot || 0).set('swirl', o.swirl || 0).set('dx', o.dx || 0).set('dy', o.dy || 0)
         .set('warp', o.warp || 0).set('wt', o.wt || 0).set('decay', o.decay || .97).set('blur', o.blur || 0).set('hue', o.hue || 0)
-        .set('mirror', o.mirror ? 1 : 0).set('cx', o.cx === undefined ? .5 : o.cx).set('cy', o.cy === undefined ? .5 : o.cy).set('fade', o.fade === undefined ? 0 : o.fade);
+        .set('mirror', o.mirror ? 1 : 0).set('cx', o.cx === undefined ? .5 : o.cx).set('cy', o.cy === undefined ? .5 : o.cy).set('fade', o.fade === undefined ? 0 : o.fade)
+        .set('bg', (o.bg || [0, 0, 0])[0], (o.bg || [0, 0, 0])[1], (o.bg || [0, 0, 0])[2]).set('bga', o.bga || 0);
       G.quad();
     },
     // draw xy pairs (clip space) into the current target, added on top. mode: gl.LINE_STRIP, gl.LINE_LOOP, gl.POINTS
-    paint: function (xy, n, mode, col, alpha, size, thick) {
-      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+    // sub: darken instead (reverse-subtract), for dark shapes the warp then smears like MilkDrop's
+    paint: function (xy, n, mode, col, alpha, size, thick, sub) {
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); if (sub) gl.blendEquation(gl.FUNC_REVERSE_SUBTRACT);
       line.use().set('col', col[0], col[1], col[2], alpha === undefined ? 1 : alpha).set('ps', size || 2).set('round', mode === gl.POINTS ? 1 : 0);
       if (mode === gl.POINTS || !thick) G.draw(xy, mode, n);
       else {            // GL lines are 1 px here: draw three copies a pixel apart for a thicker stroke
@@ -45,6 +48,7 @@ window.Feedback = function (G) {
         for (var k = 0; k < 3; k++) { for (var i = 0; i < n; i++) { buf[i * 2] = xy[i * 2] + o[k][0]; buf[i * 2 + 1] = xy[i * 2 + 1] + o[k][1]; }
           G.draw(buf.subarray(0, n * 2), mode, n); }
       }
+      if (sub) gl.blendEquation(gl.FUNC_ADD);
       gl.disable(gl.BLEND);
     },
     swap: function () { var t = F.src; F.src = F.dst; F.dst = t; },
