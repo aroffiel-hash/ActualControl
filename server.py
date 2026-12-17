@@ -27,6 +27,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import jellyfin
 import movie_ctl
 import websocket
 from samsungtvws import SamsungTVWS
@@ -237,6 +238,26 @@ if not CONFIG["apps"]:      # first start: the app grid lives in config.json fro
     except (OSError, ValueError) as e:
         print(f"no app list: {e}", flush=True)
 movie_ctl.OPT["next"] = CONFIG["next_episode"]
+
+
+def save_config():
+    with open(CONFIG_FILE, "w") as f:
+        json.dump(CONFIG, f)
+
+
+jellyfin.setup(CONFIG.setdefault("jellyfin", {}), save_config)
+
+
+def jf_snapshot(front):
+    """Jellyfin is about to lose the screen (its TV app restarts when it comes back): remember what it plays."""
+    if front == "jellyfin" and jellyfin.configured():
+        jellyfin.snapshot()
+
+
+def jf_restore():
+    """Jellyfin was launched again after a switch: replay what it played, once its app is back (in a thread)."""
+    if LAUNCHED["key"] == "jellyfin" and jellyfin.configured():
+        jellyfin.restore_async(LAUNCHED["t"])
 
 
 def apps():
@@ -459,6 +480,7 @@ def exclusive(fn, *args, background=False):
 
     def run():
         ROUTINE.checked = True
+        jf_snapshot(front_app())
         try:
             return fn(*args)
         except Exception as e:
@@ -466,6 +488,7 @@ def exclusive(fn, *args, background=False):
         finally:
             ROUTINE.checked = False
             MENU_BUSY.release()
+            jf_restore()
 
     if background:
         def logged():
@@ -525,10 +548,13 @@ def sideloaded(app_id):
     return not str(app_id).isdigit()
 
 
-def mark_launched(key):
+def mark_launched(key, asked=None):
+    """asked: when the launch was sent (the TV answers only once the app is up, ~14 s later for Jellyfin)."""
     app_id = apps().get(key, ("", ""))[1]
     if sideloaded(app_id):
-        LAUNCHED.update(key=key, id=app_id, t=time.time())
+        LAUNCHED.update(key=key, id=app_id, t=asked or time.time())
+        if key == "jellyfin":
+            jellyfin.note_launch(LAUNCHED["t"])
 
 
 def forget_launched():
@@ -1028,11 +1054,12 @@ MENU_APP = "3201710015037"
 
 
 def open_and_wait(app_id):
+    asked = time.time()
     ok, _ = tv.app(app_id)
     if sideloaded(app_id):         # never "visible" over REST: the launch's answer is all there is
         key = next((k for k, (_, i) in apps().items() if i == app_id), None)
         if ok and key:
-            mark_launched(key)
+            mark_launched(key, asked)
         time.sleep(2)
         return ok
     for _ in range(10):
@@ -1050,8 +1077,9 @@ def settle(key):
     if not key:
         return True, "ok"
     for _ in range(2):
+        asked = time.time()
         if tv.app(apps()[key][1])[0]:
-            mark_launched(key)
+            mark_launched(key, asked)
         time.sleep(3)
         if front_app() == key:
             return True, "ok"
@@ -1206,9 +1234,10 @@ def launch_app(key):
             fresh = not jget(f"http://{TV_IP}:8001/api/v2/applications/{apps()[key][1]}").get("running")
         except Exception:
             pass
+    asked = time.time()
     ok, msg = tv.app(apps()[key][1])
     if ok:
-        mark_launched(key)
+        mark_launched(key, asked)
     if ok and fresh:
         def pick_profile():
             time.sleep(12)
@@ -2727,12 +2756,16 @@ def ambient(scene, q="", bright=None):
         tvapp_send({"scene": None})
         TVAPP.update(scene="", scene_since=None, prev_app=None)
         if prev and prev in apps():
-            return (True, f"back to {apps()[prev][0]}") if open_and_wait(apps()[prev][1]) else (False, "the previous app did not open")
+            if not open_and_wait(apps()[prev][1]):
+                return False, "the previous app did not open"
+            jf_restore()
+            return True, f"back to {apps()[prev][0]}"
         return True, "scene stopped (no previous app to go back to)"
     front = front_app()
     if not (TVAPP["clients"] and TVAPP["scene"]):          # not already showing a scene: our app has to come to the front
         if front:
             TVAPP["prev_app"] = front
+        jf_snapshot(front)
         since = time.time()
         tv.app(BASE_APP)
         if not tvapp_wait_hello(since):
@@ -2902,6 +2935,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, music_state())
         elif path == "/screen/state":
             self._json(200, screen_state())
+        elif path == "/jf/resume":
+            self._json(200, {"ok": True, "snap": jellyfin.RESUME["snap"], "log": jellyfin.RESUME["log"]})
         elif re.fullmatch(r"/thumb/[a-z0-9_-]{1,40}\.jpg", path):
             self.thumb(path[len("/thumb/"):])
         elif path == "/music/library":
@@ -3191,7 +3226,8 @@ def file_hash(name):
 
 
 # what is actually running, read once at start: the deploy script compares it with what it pushed
-VERSION = {"server": file_hash("server.py"), "movie_ctl": file_hash("movie_ctl.py"), "started": time.time(), "pid": os.getpid()}
+VERSION = {"server": file_hash("server.py"), "movie_ctl": file_hash("movie_ctl.py"), "jellyfin": file_hash("jellyfin.py"),
+           "started": time.time(), "pid": os.getpid()}
 
 
 class QuietServer(ThreadingHTTPServer):

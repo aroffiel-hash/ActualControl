@@ -1,5 +1,5 @@
 #!/bin/bash
-# Push server.py + movie_ctl.py to the phone, restart, and prove that what answers is what was pushed.
+# Push server.py + movie_ctl.py + jellyfin.py to the phone, restart, and prove that what answers is what was pushed.
 # Any mismatch, timeout or second server process aborts loudly. Never deploy any other way.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -11,8 +11,8 @@ WIFI=192.168.1.81
 die() { echo "DEPLOY FAILED: $*" >&2; exit 1; }
 
 want() { shasum -a 256 "$1" | cut -c1-12; }
-server=$(want server.py); movie=$(want movie_ctl.py)
-python3 -m py_compile server.py movie_ctl.py || die "does not compile"
+server=$(want server.py); movie=$(want movie_ctl.py); jf=$(want jellyfin.py)
+python3 -m py_compile server.py movie_ctl.py jellyfin.py || die "does not compile"
 if ssh -p 8022 "${OPTS[@]}" "u0_a209@$WIFI" true 2>/dev/null; then
     PORT=8022 PHONE=u0_a209@$WIFI route=Wi-Fi
 else
@@ -21,7 +21,7 @@ else
 fi
 echo "deploying over $route"
 remote() { ssh -p "$PORT" "${OPTS[@]}" "$PHONE" "$@"; }
-scp -q -P "$PORT" "${OPTS[@]}" server.py movie_ctl.py apps.default.json screen.default.json "$PHONE:tv/" || die "copy failed"
+scp -q -P "$PORT" "${OPTS[@]}" server.py movie_ctl.py jellyfin.py apps.default.json screen.default.json "$PHONE:tv/" || die "copy failed"
 # the Screen section: what the TV app can draw (its manifest) and the tile pictures
 scp -q -P "$PORT" "${OPTS[@]}" tv-app/scenes/manifest.json "$PHONE:tv/scenes_manifest.json" || die "copy failed"
 ssh -p "$PORT" "${OPTS[@]}" "$PHONE" 'mkdir -p tv/thumbs' || die "ssh failed"
@@ -43,12 +43,12 @@ for _ in $(seq 30); do
     got=$(curl -sf -m 3 "$URL/version" | python3 -c '
 import json, sys
 v = json.load(sys.stdin)
-print(v["server"], v["movie_ctl"], int(v["started"]))' 2>/dev/null) || continue
-    read -r s m started <<<"$got"
-    [ "$s" = "$server" ] && [ "$m" = "$movie" ] && [ "$started" -ge "$before" ] && break
+print(v["server"], v["movie_ctl"], v.get("jellyfin"), int(v["started"]))' 2>/dev/null) || continue
+    read -r s m j started <<<"$got"
+    [ "$s" = "$server" ] && [ "$m" = "$movie" ] && [ "$j" = "$jf" ] && [ "$started" -ge "$before" ] && break
     got=""
 done
-[ -n "$got" ] || die "no server with hash $server/$movie after 30 s: $(curl -s -m 3 "$URL/version" || true)"
+[ -n "$got" ] || die "no server with hash $server/$movie/$jf after 30 s: $(curl -s -m 3 "$URL/version" || true)"
 count=$(remote 'pgrep -f "^python server.py" | wc -l' | tr -d ' ')
 [ "$count" = 1 ] || die "$count server processes running, expected exactly 1"
-echo "deployed: server $server movie_ctl $movie, one process, restarted $started"
+echo "deployed: server $server movie_ctl $movie jellyfin $jf, one process, restarted $started"
