@@ -4,6 +4,8 @@
 canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:none}
 #lbl{position:absolute;left:24px;bottom:18px;color:#666;font:20px sans-serif}</style></head>
 <body><canvas id="g"></canvas><canvas id="c2"></canvas><div id="lbl"></div>
+<script src="../scenes/vendor/butterchurn/butterchurn.min.js"></script>
+<script src="../scenes/vendor/butterchurn/butterchurnPresets.min.js"></script>
 <script>
 // ActualControl TV benchmark (Phase 6b, take two). Each micro-test renders for 1 s of warm-up and 10 s measured;
 // fps comes from requestAnimationFrame. "min" is the worst 1-second window, so min >= 30 means it held 30 fps for the
@@ -13,6 +15,8 @@ canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:none}
   var P = {}; location.search.replace(/[?&]([^=&]+)=([^&]*)/g, function (_, k, v) { P[k] = decodeURIComponent(v); });
   var HOLD = +(P.hold || 10), WARM = 1;
   var post = function (o) { o.kind = 'bench'; try { parent.postMessage(o, '*'); } catch (e) {} };
+  window.addEventListener('error', function (e) { post({ test: 'page-error', error: String(e.message) + ' @' + String(e.filename).split('/').pop() + ':' + e.lineno }); });
+  window.addEventListener('unhandledrejection', function (e) { post({ test: 'page-error', error: 'rejection: ' + String(e.reason && (e.reason.stack || e.reason)).slice(0, 400) }); });
   var g = document.getElementById('g'), c2 = document.getElementById('c2'), lbl = document.getElementById('lbl');
   var gl = g.getContext('webgl', { antialias: false, alpha: false, preserveDrawingBuffer: false });
   var W = 1920, H = 1080;
@@ -131,6 +135,76 @@ canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:none}
   tests.push(noiseTest(4, 960, 540, true, 'upscale-smooth-960x540'));
   tests.push(noiseTest(4, 960, 540, false, 'upscale-pixelated-960x540'));
   if (P.only) tests = tests.filter(function (t) { return P.only.split(',').some(function (o) { return t.name.indexOf(o) === 0; }); });
+
+  // ---------- music suite (?suite=music): Web Audio check, Butterchurn, a canvas bars+oscilloscope ----------
+  if (P.suite === 'music') { tests = musicTests();
+    if (P.only) tests = tests.filter(function (t) { return P.only.split(',').some(function (o) { return t.name.indexOf(o) === 0; }); }); }
+  function musicTests() {
+    var AC = window.AudioContext || window.webkitAudioContext, ac = new AC(), an = ac.createAnalyser(); an.fftSize = 2048;
+    var el = new Audio(); el.loop = true; el.volume = 0.05;
+    var src = null, data = new Uint8Array(an.frequencyBinCount), wave = new Uint8Array(an.fftSize), looping = null;
+    function decodedLoop() {          // fetch + decodeAudioData + looping AudioBufferSourceNode -> analyser (and quietly out)
+      if (looping) return; looping = 'loading'; if (ac.resume) ac.resume();
+      var x = new XMLHttpRequest(); x.open('GET', 'test.mp3'); x.responseType = 'arraybuffer';
+      x.onload = function () { ac.decodeAudioData(x.response, function (b) { var n = ac.createBufferSource(), q = ac.createGain(); q.gain.value = 0.05;
+        n.buffer = b; n.loop = true; n.connect(an); an.connect(q); q.connect(ac.destination); n.start(); looping = n; }); }; x.send();
+    }
+    function feed(url, cross) {
+      if (cross) el.crossOrigin = 'anonymous'; else el.removeAttribute('crossorigin');
+      el.src = url; if (!src) { src = ac.createMediaElementSource(el); src.connect(an); an.connect(ac.destination); }
+      if (ac.resume) ac.resume(); return el.play();
+    }
+    function audioCheck(name, url, cross) { return { name: name, canvas2d: true, setup: function () {
+        c2.width = 2; c2.height = 2; this.r = { started: false }; this.r.stateBefore = ac.state;
+        var self = this; feed(url, cross).then(function () { self.r.started = true; }, function (e) { self.r.playError = String(e); });
+        el.onerror = function () { self.r.mediaError = el.error ? el.error.code : '?'; } },
+      frame: function () { an.getByteFrequencyData(data); var s = 0; for (var i = 0; i < data.length; i++) s += data[i];
+        this.r.maxSum = Math.max(this.r.maxSum || 0, s); this.r.time = Math.round(el.currentTime * 10) / 10; },
+      done: function () { var r = this.r; r.state = ac.state; r.elVolume = el.volume; r.paused = el.paused; post({ test: name, audio: r, pass: !!(r.started && r.maxSum > 0), url: url, crossOrigin: !!cross }); } }; }
+    function bc(name, w, h, pick) { return { name: name + '-' + w + 'x' + h, setup: function () {
+        var cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%';
+        document.body.appendChild(cv); this.cv = cv; g.style.display = 'none';
+        if (!window.butterchurn) throw new Error('butterchurn not loaded');
+        var all = butterchurnPresets.getPresets(), keys = Object.keys(all).sort(function (a, b) { return JSON.stringify(all[a]).length - JSON.stringify(all[b]).length; });
+        var key = keys[Math.floor(pick * (keys.length - 1))];
+        this.v = (butterchurn.default || butterchurn).createVisualizer(ac, cv, { width: w, height: h });
+        this.v.connectAudio(an); this.v.loadPreset(all[key], 0); this.preset = key; this.size = JSON.stringify(all[key]).length;
+        decodedLoop(); },
+      frame: function () { this.v.render(); },
+      done: function () { post({ test: this.name, preset: this.preset, presetBytes: this.size, note: 'see next line' }); this.cv.remove(); } }; }
+    function barsScope() { return { name: 'canvas2d-bars+scope-1920x1080', canvas2d: true, setup: function () {
+        c2.width = 1920; c2.height = 1080; this.x = c2.getContext('2d'); decodedLoop(); },
+      frame: function () { var x = this.x; an.getByteFrequencyData(data); an.getByteTimeDomainData(wave);
+        x.fillStyle = '#000'; x.fillRect(0, 0, 1920, 1080); x.fillStyle = '#2a9d8f';
+        for (var i = 0; i < 64; i++) { var v = data[i * 6] / 255; x.fillRect(i * 30 + 4, 1080 - v * 700, 22, v * 700); }
+        x.strokeStyle = '#e9c46a'; x.lineWidth = 3; x.beginPath();
+        for (var j = 0; j < 1024; j++) { var y = 300 + (wave[j * 2] - 128) * 2; if (j) x.lineTo(j * 1.875, y); else x.moveTo(0, y); } x.stroke(); },
+      done: function () {} }; }
+    function oscCheck() { return { name: 'audio-oscillator', canvas2d: true, setup: function () {
+        c2.width = 2; c2.height = 2; if (ac.resume) ac.resume(); this.o = ac.createOscillator(); this.gn = ac.createGain(); this.gn.gain.value = 0.0001;
+        this.o.connect(an); this.o.connect(this.gn); this.gn.connect(ac.destination); this.o.start(); this.r = { maxSum: 0 }; },
+      frame: function () { an.getByteFrequencyData(data); var s = 0; for (var i = 0; i < data.length; i++) s += data[i]; this.r.maxSum = Math.max(this.r.maxSum, s); this.r.state = ac.state; },
+      done: function () { this.o.stop(); this.o.disconnect(); post({ test: 'audio-oscillator', audio: this.r, pass: this.r.maxSum > 0, sampleRate: ac.sampleRate }); } }; }
+    function decodeCheck(name, url) { return { name: name, canvas2d: true, setup: function () {
+        c2.width = 2; c2.height = 2; var self = this; this.r = { maxSum: 0 }; el.pause(); if (ac.resume) ac.resume();
+        var t0 = performance.now(), x = new XMLHttpRequest(); x.open('GET', url); x.responseType = 'arraybuffer';
+        x.onload = function () { self.r.fetchMs = Math.round(performance.now() - t0); self.r.status = x.status; self.r.bytes = x.response ? x.response.byteLength : 0;
+          ac.decodeAudioData(x.response, function (buf) { self.r.decodeMs = Math.round(performance.now() - t0); self.r.duration = buf.duration;
+            var n = ac.createBufferSource(); n.buffer = buf; n.connect(an); n.start(); self.n = n; }, function (e) { self.r.decodeError = String(e); }); };
+        x.onerror = function () { self.r.xhrError = true; }; x.send(); },
+      frame: function () { an.getByteFrequencyData(data); var s = 0; for (var i = 0; i < data.length; i++) s += data[i]; this.r.maxSum = Math.max(this.r.maxSum, s); this.r.state = ac.state; },
+      done: function () { if (this.n) { this.n.stop(); this.n.disconnect(); } post({ test: name, audio: this.r, pass: this.r.maxSum > 0, url: url }); } }; }
+    var phone = 'http://192.168.1.81:8765/music/file/test.mp3';
+    if (P.diag == 4) return [decodeCheck('audio-decode-youtube-m4a', 'http://192.168.1.81:8765/music/file/' + (P.track || 'LrM_Y39Gmhk.m4a'))];
+    if (P.diag == 2) return [audioCheck('audio-element-first', 'test.mp3', false), audioCheck('audio-element-phone-cors', phone, true), audioCheck('audio-element-phone-plain', phone, false)];
+    if (P.diag == 3) return [oscCheck(), audioCheck('audio-element-phone-cors', phone, true), audioCheck('audio-element-phone-plain', phone, false)];
+    if (P.diag) return [oscCheck(), decodeCheck('audio-decode-same-origin', 'test.mp3'), decodeCheck('audio-decode-phone', phone),
+                        audioCheck('audio-element-again', 'test.mp3', false)];
+    var list = [audioCheck('audio-same-origin', 'test.mp3', false), audioCheck('audio-phone-cors', phone, true), audioCheck('audio-phone-plain', phone, false)];
+    [[960, 540], [480, 270]].forEach(function (s) { [0.1, 0.5, 0.9].forEach(function (p) { list.push(bc('butterchurn-' + ({0.1: 'light', 0.5: 'medium', 0.9: 'heavy'})[p], s[0], s[1], p)); }); });
+    list.push(barsScope());
+    return list;
+  }
 
   var I = 0;
   post(info());

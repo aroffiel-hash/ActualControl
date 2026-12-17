@@ -76,3 +76,22 @@ Earlier scope, kept for reference (fluid simulation, autonomous splats, no bloom
 so bloom and sunrays can't run): sim 128 / dye 512 = 32.5 fps (min 30.7), the only setting at or above 30.
 sim 64/512 = 31.1 (27.1), 64/1024 = 23.3, 128/1024 = 23.3, 256/512 = 25.8, 256/1024 = 18.7. fieldplay was not
 measured on the TV before the scope changed.
+
+## Music checks (round 5)
+
+Web Audio: `<audio>` + createMediaElementSource gives an all-zero analyser on this TV from every origin (tested
+same-origin, the phone with CORS, and the phone without). fetch + decodeAudioData + AudioBufferSourceNode works: a 30 s
+MP3 decodes in about 3 s, and a 130 s YouTube AAC in about 10 s after a 3 s fetch.
+
+| Visualizer (decoded audio feeding the analyser) | fps (worst second) | JS busy |
+|---|---|---|
+| Butterchurn light, 960x540 | 18.7-27.4 (1-6) | 91-96% |
+| Butterchurn light, 480x270 | 28.3-31.4 (17-23) | 93-95% |
+| Butterchurn medium, 960x540 | 26.3-27.3 (3-11) | 94-96% |
+| Butterchurn medium, 480x270 | 14.1-16.9 (0-13) | 87-98% |
+| Butterchurn heavy, 960x540 | 2.5-2.9 (0-1) | 100% |
+| Butterchurn heavy, 480x270 | 12.0-14.3 (8-12) | 98-99% |
+| Canvas 2D 64 bars + 1024-point oscilloscope, 1080p | 38.5-50.1 (1-20) | 12-20% |
+
+Butterchurn is CPU-bound (its equations run in JS), so no preset holds 24 fps. Canvas 2D isn't steady either, so
+visualizers should be WebGL. Details: docs/reports/tv_round_5.txt.

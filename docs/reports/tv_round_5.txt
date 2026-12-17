@@ -1,0 +1,81 @@
+ROUND 5  (17 Dec 2026)  Phase 6b take two (ambient benchmark) + music visualizer checks (A1-A3)
+
+RESULT
+- Ambient: the TV benchmark is done and five original scenes were measured and photographed on the panel. Waiting for
+  the owner to pick; nothing is on the remote yet.
+- Music: A2 passes. A1 fails as written but has a working substitute. A3: Butterchurn is out (CPU-bound). Part B
+  (the Music mode) was NOT built: the <audio>-element design in the brief cannot work on this TV, and the substitute
+  changes the design, so it needs the owner's yes first.
+
+TV FACTS FOUND THIS ROUND
+- GPU ARM Mali-G52, Chromium 76 (Tizen 6.0). WebGL1 has no float/half-float textures; WebGL2 exists.
+- CPU through `sdb shell top`: NOT POSSIBLE. This retail TV's sdb shell returns nothing (intershell disabled).
+  Every "CPU" figure below is JS busy %: the share of each frame spent in our own JavaScript, measured in the page.
+- Budget (>= 30 fps for 10 s): 2 noise octaves at 1080p or 8 at 960x540; 8 blended full-screen layers at 1080p;
+  4 feedback passes at 960x540; 50k WebGL points. Canvas 2D: 1k arcs = 22 fps, so not for animation.
+  Full table: docs/tv-bench.md
+
+AMBIENT CANDIDATES (60 s each on the TV, photo after 60 s: docs/photos/ambient/)
+  scene          resolution    fps (min)     JS busy  verdict
+  ink            480x270       46.9 (45.8)   2%       holds; soft. 960x540 gave only 15.7
+  interference   960x540       59.8 (59.2)   3%       cheapest; dark gradients band on the panel
+  lava lamp      960x540       58.4 (54.8)   3%       holds; warm, object-like
+  trails (8k)    960x540       58.2 (54.0)   54%      GPU fine, half of each frame is CPU particle work
+  stars          1920x1080     58.9 (58.2)   3%       cheap fallback, crisp
+Earlier scope kept: fluid simulation, only sim 128/dye 512 reaches 30 (32.5 fps); fieldplay not measured on the TV.
+Owner action: pick scenes from the five photos. Only the picked ones get tiles (AMBIENT_TILES in server.py).
+
+A1  Web Audio on the TV ............................ FAIL as written / PASS by another route
+- <audio> + createMediaElementSource + AnalyserNode: the track plays (currentTime advances) but the analyser stays
+  all zero. Tried same origin (file in the app package), the phone with CORS headers + crossOrigin, and the phone
+  without. All zero (diag runs 2 and 3). Not an origin problem: the TV plays media elements outside Web Audio.
+  (Two early "passes" turned out to be the analyser still holding the previous test's signal. I re-ran to rule that out.)
+- WORKS: fetch the file (XHR), decodeAudioData, AudioBufferSourceNode -> AnalyserNode.
+  Same origin: 30 s MP3 fetched in 56 ms, decoded in 2.9 s, FFT non-zero (sum 39668).
+  From the phone: same file, 169 ms + 3.4 s, non-zero (41940).
+  Real YouTube AAC (130 s, 2.1 MB) from the phone: fetch 3.0 s, decode done at 13.0 s, non-zero (25330).
+  Also an OscillatorNode reads non-zero (2471). AudioContext state: "running" without a user gesture.
+- Consequence for B: no <audio> element. A Music mode would decode in chunks (for example, the phone cuts 30 s
+  AAC segments with ffmpeg -c copy; the TV decodes the next while one plays) to keep start time to a few seconds
+  and memory down. A whole 4-min song would take about 20 s to decode and about 85 MB as PCM. Seeking means
+  loading a segment.
+
+A2  Phone-side audio relay ......................... PASS
+- Termux: yt-dlp 2026.12.12 installed (pip, with [default] extras). ffmpeg 9.1 installed but did not link at first
+  (libplacebo needed a newer libc++). Fixed by upgrading only libc++, so Python stays 3.14.10. A full `pkg upgrade`
+  was avoided because it could move Python.
+- YouTube needs a JS runtime for its challenge now: without one every download is HTTP 403. Installed nodejs-lts
+  (v24.24.0); the server runs yt-dlp with --js-runtimes node.
+- POST /music/resolve {"url": youtube link} -> yt-dlp bestaudio (format 140, AAC m4a: no transcode needed;
+  anything else is transcoded to AAC 160k) -> GET /music/file/<id>.m4a with Accept-Ranges, Content-Range (206),
+  Access-Control-Allow-Origin: *, Content-Type audio/mp4. The TV may fetch it; other origins are still refused.
+- Paste to first byte, measured: 22.1 s the first time (2:10 track; mostly yt-dlp's JS challenge, ~22 s CPU on the
+  phone), 0.38 s when cached. First byte from the phone: 0.02 s.
+
+A3  Visualizer benchmark (10 s each, decoded audio feeding the analyser)
+  Butterchurn 2.6.7 (vendored, MIT, tv-app/scenes/vendor/butterchurn/), presets picked by size (light/medium/heavy):
+  preset                                              960x540 fps (min)  480x270 fps (min)  JS busy
+  light   Goody - The Wild Vort                        18.7-27.4 (1-6)    n/a                91-96%
+  light   Aderrasi + Geiss - Airhandler (Kali Mix)     n/a                28.3-31.4 (17-23)  93-95%
+  medium  flexi - swing out on the spiral              26.3-27.3 (3-11)   n/a                94-96%
+  medium  $$$ Royal - Mashup (220)                     n/a                14.1-16.9 (0-13)   87-98%
+  heavy   martin - extreme heat                        2.5-2.9 (0-1)      n/a                100%
+  heavy   flexi - bouncing balls [double mindblob]     n/a                12.0-14.3 (8-12)   98-99%
+  (ranges = three runs). Verdict: Butterchurn is CPU-bound on this TV (its per-frame/per-vertex equations run in JS):
+  resolution hardly matters, no preset holds 24 fps steady. Not usable. Also, in my integration its canvas stays black
+  on the panel and on the Mac (photos 1 and 2, named _BLACK). The cause is not found, and I stopped looking because
+  the CPU result already rules it out.
+  Hand-written canvas 2D bars (64) + oscilloscope (1024 points) at 1080p: 38.5-50.1 fps average, but drops to 1-20
+  in the worst second. Reacts to the music (photo 3). A WebGL version would hold; canvas 2D is the wrong tool here.
+  Photos: docs/photos/music/1_butterchurn_light_480_BLACK.jpg, 2_butterchurn_medium_960_BLACK.jpg,
+  3_bars_scope_1080.jpg (one real visualizer only: B was not built).
+
+BUILT THIS ROUND
+- tv-app/bench/ (benchmark page: ?suite=music for A1/A3, ?only=, ?hold=), tv-app/scenes/{ink,plasma,lava,trails,stars}.html
+  + shader-scene.js + LICENSES.md, vendored Butterchurn, the TV app's scene frame + brightness + bench forwarding
+  (v1.0.13 installed), phone server /ambient/*, /music/resolve, /music/file/*, ambient idle rule (120 min).
+NOT BUILT (blocked on the owner): Music mode (B1-B4) and the Ambient tiles.
+
+QUESTIONS FOR THE OWNER
+1. Which ambient scenes get tiles? (photos in docs/photos/ambient/)
+2. Build Music mode with chunked decoding instead of <audio> (hand-written WebGL visualizers, no Butterchurn)?

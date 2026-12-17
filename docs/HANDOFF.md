@@ -101,7 +101,8 @@ Full list: docs/decisions.md.
 | Mac launch agent | done; Mac restart test pending | movie-sharing.md |
 | Phone power-cycle | not started | phone-setup.md |
 | Phase 6 probe app + step 6 | done | phase6.md, tv_round_4 |
-| Phase 6b ambient scenes | not started | - |
+| Phase 6b ambient scenes | partial: benchmark + 5 candidates measured; waiting for the owner's pick (no tiles yet) | tv-bench.md, photos/ambient, tv_round_5 |
+| Music visualizer | checks done (A2 pass, A1 only via decodeAudioData, Butterchurn out); Music mode not built, waiting for the owner | tv_round_5, photos/music |
 
 ## 7. Backlog (priority order)
 1. Phone reboot test (tools/reboot_check.py; owner power-cycles).
@@ -109,7 +110,10 @@ Full list: docs/decisions.md.
 3. Hold-button bug (one hold sent 1 press where repeat sent 6).
 4. Trackpad gestures and volume drag, tested by touch on the iPhone.
 5. RETURN-hold exit of the TV app (untested).
-6. Phase 6b: vendor WebGL-Fluid-Simulation and fieldplay into tv-app/scenes/vendor, fps/CPU probe, Ambient section.
+6. Phase 6b: owner picks scenes from docs/photos/ambient/; add them to AMBIENT_TILES (server.py), deploy, test a tile.
+6a. Music mode (only with the owner's yes): chunked decode (<audio> is silent to Web Audio on this TV), WebGL bars /
+    scope / radial / blur visualizers, phone Music section, idle-off "music playing". Butterchurn excluded (CPU-bound).
+6b. Fix the frame meter for scenes with a frame cap (it reported 243 fps for trails at fps=30).
 7. TV as a display (Mac screen to TV).
 8. Whisper subtitles for films without them.
 9. iPhone media drop zone.

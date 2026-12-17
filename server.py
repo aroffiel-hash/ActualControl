@@ -8,6 +8,7 @@ import concurrent.futures
 import html
 import base64
 import struct
+import subprocess
 import zlib
 import collections
 import hashlib
@@ -2050,6 +2051,48 @@ TVAPP_LOCK = threading.Lock()
 AMBIENT_SCENES = ("fluid", "field", "ink", "plasma", "lava", "trails", "stars", "bench")
 
 
+# ---------- Music (Phase 6c): YouTube audio resolved on the phone, played by the TV app's <audio> ----------
+MUSIC_DIR = os.path.expanduser("~/tv/music")
+MUSIC = {"items": {}}
+YT_ID = re.compile(r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|live/)|youtu\.be/)([A-Za-z0-9_-]{11})")
+
+
+def music_resolve(url):
+    """yt-dlp bestaudio (AAC in m4a when YouTube offers it, which plays as is); anything else is transcoded to AAC."""
+    m = YT_ID.search(url or "")
+    if not m:
+        return False, "not a YouTube link", None
+    vid, t0 = m[1], time.time()
+    os.makedirs(MUSIC_DIR, exist_ok=True)
+    done = [f for f in os.listdir(MUSIC_DIR) if f.startswith(vid + ".") and f.endswith((".m4a", ".mp3"))]
+    if done:
+        item = MUSIC["items"].get(vid) or {"id": vid, "file": done[0], "title": vid}
+        return True, "cached", dict(item, seconds=round(time.time() - t0, 2), cached=True)
+    try:
+        r = subprocess.run([sys.executable, "-m", "yt_dlp", "--js-runtimes", "node", "-f", "bestaudio[ext=m4a]/bestaudio", "--no-playlist", "--no-progress",
+                            "-o", os.path.join(MUSIC_DIR, vid + ".%(ext)s"), "--print", "after_move:filepath", "--print", "title",
+                            "--print", "duration", "--no-simulate", "https://www.youtube.com/watch?v=" + vid],
+                           capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, f"yt-dlp failed: {type(e).__name__}", None
+    lines = [l for l in r.stdout.splitlines() if l.strip()]
+    if r.returncode or len(lines) < 3:
+        return False, "yt-dlp: " + (r.stderr.strip().splitlines() or ["no output"])[-1][:200], None
+    title, duration, fpath = lines[0], lines[1], lines[-1]
+    t_dl = time.time() - t0
+    if not fpath.endswith((".m4a", ".mp3")):
+        out = os.path.join(MUSIC_DIR, vid + ".m4a")
+        c = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", fpath, "-vn", "-c:a", "aac", "-b:a", "160k", out], capture_output=True, text=True, timeout=600)
+        if c.returncode:
+            return False, "ffmpeg: " + c.stderr.strip()[-200:], None
+        os.remove(fpath)
+        fpath = out
+    item = {"id": vid, "file": os.path.basename(fpath), "title": title[:200], "duration": duration,
+            "download_s": round(t_dl, 2), "seconds": round(time.time() - t0, 2), "bytes": os.path.getsize(fpath)}
+    MUSIC["items"][vid] = item
+    return True, "ready", item
+
+
 def ambient_running():
     """A scene is showing: our app is connected, it says a scene is on, and it reported in the last 30 s."""
     last = TVAPP["stats"][-1]["t"] if TVAPP["stats"] else 0
@@ -2153,6 +2196,8 @@ class Handler(BaseHTTPRequestHandler):
         host, origin = self.headers.get("Host", ""), self.headers.get("Origin")
         if own_address(host) and origin in (None, f"http://{host}"):
             return False
+        if self.path.split("?")[0].startswith("/music/file/") and own_address(host) and self.client_address[0] == TV_IP:
+            return False        # the TV app's <audio> element fetching a track (Phase 6c)
         if self.path.split("?")[0] == "/tvapp" and own_address(host) and self.client_address[0] == TV_IP:
             return False        # our own TV app (it sends the origin of a local widget); only the TV itself, only this path
         self.close_connection = True
@@ -2256,12 +2301,54 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, tvapp_status())
         elif path == "/tvapp":
             self.tvapp_socket()
+        elif path.startswith("/music/file/"):
+            self.music_file(path[len("/music/file/"):])
         elif path == "/state":
             self._json(200, state_payload())
         elif path == "/events":
             self.events()
         else:
             self._json(404, {"ok": False, "msg": "not found"})
+
+    def music_file(self, name):
+        """A track for the TV app's <audio>: byte ranges (seeking), CORS so Web Audio may read it."""
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", name) or name.startswith("."):
+            return self._json(404, {"ok": False, "msg": "not found"})
+        fpath = os.path.join(MUSIC_DIR, name)
+        if not os.path.isfile(fpath):
+            return self._json(404, {"ok": False, "msg": "not found"})
+        size = os.path.getsize(fpath)
+        start, end = 0, size - 1
+        m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", "").strip())
+        if m and (m[1] or m[2]):
+            if m[1]:
+                start, end = int(m[1]), min(int(m[2]), size - 1) if m[2] else size - 1
+            else:
+                start = max(0, size - int(m[2]))
+            if start > end:
+                self.send_response(416); self.send_header("Content-Range", f"bytes */{size}"); self.send_header("Content-Length", "0"); self.end_headers()
+                return
+        self.send_response(206 if m and (m[1] or m[2]) else 200)
+        ctype = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".webm": "audio/webm", ".ogg": "audio/ogg", ".opus": "audio/ogg"}.get(os.path.splitext(name)[1].lower(), "application/octet-stream")
+        self.send_header("Content-Type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Content-Length", str(end - start + 1))
+        if m and (m[1] or m[2]):
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        try:
+            with open(fpath, "rb") as fh:
+                fh.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = fh.read(min(65536, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except OSError:
+            self.close_connection = True
 
     def tvapp_socket(self):
         key = self.headers.get("Sec-WebSocket-Key")
@@ -2367,6 +2454,13 @@ class Handler(BaseHTTPRequestHandler):
                     ok, msg = exclusive(run_preset, parts[1], background="bg=1" in query)
             elif len(parts) == 2 and parts[0] == "picture" and parts[1] in PICTURE:
                 ok, msg = exclusive(set_picture, parts[1], background="bg=1" in query)
+            elif parts == ["music", "resolve"]:
+                try:
+                    url = str(json.loads(raw.decode() or "{}").get("url", ""))[:500]
+                except (ValueError, AttributeError):
+                    return self._json(400, {"ok": False, "msg": "bad body"})
+                ok, msg, item = music_resolve(url)
+                return self._json(200 if ok else 400, {"ok": ok, "msg": msg, "item": item, "src": f"/music/file/{item['file']}" if item else None})
             elif len(parts) == 2 and parts[0] == "ambient" and (parts[1] in AMBIENT_SCENES or parts[1] == "off"):
                 try:
                     body = json.loads(raw.decode() or "{}") if size else {}
