@@ -41,3 +41,10 @@ standby). Mac polled every 0.5 s: ping, REST :8001, :8002, :9197, :26101.
 - Not measured: whether a WoL wake brings :26101 back by itself (needs `sdb connect` again) and whether the
   developer flag survives a standby cycle (REST read developerMode 1 and developerIP 192.168.1.137 after the unplug
   reboot). Nothing was changed.
+
+## Phase 6 tooling needs the TV awake
+sdb (:26101) answers only while the TV is on the network (see above), so every sdb or install step needs the TV
+On. Phase 6 scripts should wake it first (`POST /power/on?mute=1`), wait for REST "on", and then keep a key-free
+activity going for the length of the job, for example `sdb -s 192.168.1.84:26101 shell true` every 30 s, so the
+app idle-off (docs/power.md, idle timers) does not fire mid-install. Sending keys to keep it awake is not an
+option: it would move focus and could trigger actions. Re-run `sdb connect` after any wake.
