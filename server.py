@@ -1988,6 +1988,38 @@ def remember(parts):
         LAST["ad"] = int(parts[1])
 
 
+# ---------- Our own TV app (Phase 6 probe): it connects to ws://<phone>:8765/tvapp and says hello ----------
+TVAPP = {"clients": 0, "last": None, "log": collections.deque(maxlen=50)}
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+
+def tvapp_status():
+    return {"ok": True, "connected": TVAPP["clients"], "last": TVAPP["last"], "log": list(TVAPP["log"])[-10:]}
+
+
+def ws_read_frame(rfile):
+    """One client frame: (opcode, payload bytes). Client frames are always masked."""
+    head = rfile.read(2)
+    if len(head) < 2:
+        return None, b""
+    opcode, n = head[0] & 15, head[1] & 127
+    if n == 126:
+        n = struct.unpack(">H", rfile.read(2))[0]
+    elif n == 127:
+        n = struct.unpack(">Q", rfile.read(8))[0]
+    if n > 65536:
+        return None, b""
+    mask = rfile.read(4) if head[1] & 128 else b"\0\0\0\0"
+    data = bytearray(rfile.read(n))
+    for i in range(len(data)):
+        data[i] ^= mask[i % 4]
+    return opcode, bytes(data)
+
+
+def ws_frame(opcode, payload=b""):
+    return bytes([0x80 | opcode, len(payload)]) + payload      # payloads here are under 126 bytes
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"      # keep-alive; every response carries Content-Length
     timeout = 60                       # an idle kept-alive connection gives its thread back
@@ -1996,6 +2028,8 @@ class Handler(BaseHTTPRequestHandler):
         host, origin = self.headers.get("Host", ""), self.headers.get("Origin")
         if own_address(host) and origin in (None, f"http://{host}"):
             return False
+        if self.path.split("?")[0] == "/tvapp" and own_address(host) and self.client_address[0] == TV_IP:
+            return False        # our own TV app (it sends the origin of a local widget); only the TV itself, only this path
         self.close_connection = True
         self._json(403, {"ok": False, "msg": "refused: not this remote's own page"})
         return True
@@ -2090,12 +2124,45 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"ok": False, "msg": str(e)})
         elif path == "/config":
             self._json(200, {"ok": True, **CONFIG, "cap_now": cap_now()})
+        elif path == "/tvapp/status":
+            self._json(200, tvapp_status())
+        elif path == "/tvapp":
+            self.tvapp_socket()
         elif path == "/state":
             self._json(200, state_payload())
         elif path == "/events":
             self.events()
         else:
             self._json(404, {"ok": False, "msg": "not found"})
+
+    def tvapp_socket(self):
+        key = self.headers.get("Sec-WebSocket-Key")
+        if not key or self.headers.get("Upgrade", "").lower() != "websocket":
+            return self._json(400, {"ok": False, "msg": "websocket only"})
+        accept = base64.b64encode(hashlib.sha1((key + WS_GUID).encode()).digest()).decode()
+        self.wfile.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                          f"Sec-WebSocket-Accept: {accept}\r\n\r\n").encode())
+        self.wfile.flush()
+        self.close_connection = True
+        self.connection.settimeout(120)
+        TVAPP["clients"] += 1
+        peer = self.client_address[0]
+        try:
+            while True:
+                opcode, data = ws_read_frame(self.rfile)
+                if opcode is None or opcode == 8:
+                    break
+                if opcode == 9:
+                    self.wfile.write(ws_frame(10, data[:100]))
+                elif opcode == 1:
+                    text = data.decode("utf-8", "replace")[:200]
+                    TVAPP["last"] = {"t": round(time.time(), 1), "from": peer, "text": text}
+                    TVAPP["log"].append(TVAPP["last"])
+                    note("tvapp", text=text)
+        except (OSError, ValueError):
+            pass
+        finally:
+            TVAPP["clients"] -= 1
 
     def do_POST(self):
         if self.refused():

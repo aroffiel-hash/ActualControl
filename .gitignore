@@ -14,3 +14,7 @@ tools/golden/**/*.jpg
 docs/photos/
 recent.json
 queue.json
+*.wgt
+.buildResult/
+.sign/
+.manifest.tmp

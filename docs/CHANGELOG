@@ -25,3 +25,4 @@
 2026-12-16  Movie sharing now runs as a launch agent (docs/movie-sharing.md): starts at login, restarts itself, log rotates at 5 MB; Start Movie Sharing.command became Restart Movie Sharing.command. tools/reboot_check.py written for the phone power-cycle test.
 2026-12-16  POST /reboot (2.5 s KEY_POWER hold on the persistent socket). On the real TV it only went to standby, not a reboot; developerMode still 0.
 2026-12-16  eyes.py: Wi-Fi camera path when no USB, devdialog ENTER check (Aceptar must be the lit button). Developer mode dialog accepted: developerMode 1, developerIP 192.168.1.137; /reboot again only reached standby.
+2026-12-16  Phase 6 probe: tv-app/ hello-world (TvRmtBase1.Base) installed over sdb; phone server gets a /tvapp WebSocket (hello + app id), origin guard allows it only from the TV's address.
