@@ -2199,6 +2199,9 @@ class Handler(BaseHTTPRequestHandler):
                 ok, msg = hold(parts[1], parts[2])
             elif len(parts) == 2 and parts[0] == "release" and re.fullmatch(r"[a-z0-9]{1,16}", parts[1]):
                 ok, msg = release(parts[1])
+            elif parts == ["reboot"]:      # a 2.5 s hold of KEY_POWER on the persistent socket: the TV restarts instead of standby
+                ok, msg = tv.call(lambda t: t.hold_key("KEY_POWER", 2.5))
+                note("reboot", ok=ok)
             elif parts == ["key", "KEY_VOLUP"] and cap_now() < 100 and at_volume_limit():
                 ok, msg = False, f"volume limit is {cap_now()}"
             elif len(parts) == 2 and parts[0] == "key" and parts[1] in ALLOWED_KEYS:
