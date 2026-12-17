@@ -44,7 +44,7 @@ def call(path, method="GET"):
 
 def run(source, tv_ip):
     work = tempfile.mkdtemp()
-    for name in ("movie_ctl.py", "apps.default.json"):
+    for name in ("movie_ctl.py", "jellyfin.py", "apps.default.json"):
         shutil.copy(os.path.join(ROOT, name), work)
     text = open(source).read()
     for key, value in (("TV_IP", f'"{tv_ip}"'), ("TV_MAC", '"00:00:00:00:00:00"'), ("BROADCAST", '"127.0.0.1"'),

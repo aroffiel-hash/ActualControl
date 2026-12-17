@@ -6,7 +6,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def load_server(folder):
     """server.py as the phone would run it, from a throwaway copy so no config.json appears here."""
-    for f in ("server.py", "movie_ctl.py", "apps.default.json"):
+    for f in ("server.py", "movie_ctl.py", "jellyfin.py", "apps.default.json"):
         shutil.copy(os.path.join(ROOT, f), folder)
     for name in ("websocket", "samsungtvws"):
         sys.modules.setdefault(name, types.SimpleNamespace(SamsungTVWS=None))
