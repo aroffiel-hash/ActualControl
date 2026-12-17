@@ -38,7 +38,10 @@
   }
   function load(c) {
     stopAll();
+    var changed = c.key !== P.key;
     P.key = c.key; P.base = c.base; P.infoUrl = c.info; P.title = c.title || ''; P.dur = +c.duration || 0; P.info = null;
+    P.artist = c.artist || ''; P.album = c.album || ''; P.art = c.art || '';
+    setArt(); if (changed) showBig();
     P.loadT = performance.now(); P.firstSound = 0; P.ended = false; DBG = {};
     seekTo(+c.start || 0);
     if (AC.state !== 'running' && c.autoplay !== false) AC.resume();
@@ -264,14 +267,37 @@
   };
   window.VIS = VIS;
 
-  // ---------------- overlay: title and time, small ----------------
-  var ov = document.getElementById('ov'), showOv = true;
+  // ---------------- overlay (round 10): cover, title, artist, album, time ----------------
+  // Small in a corner while the overlay option is on; large for 5 s at every track change.
+  var ov = document.getElementById('ov'), big = document.getElementById('big'), showOv = true, bigUntil = 0;
+  function part(root, cls) { return root.querySelector('.' + cls); }
   function clock(s) { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2); }
+  function setArt() {
+    [ov, big].forEach(function (root) {
+      var img = root.querySelector('img');
+      if (!P.art) { img.style.display = 'none'; img.removeAttribute('src'); return; }
+      img.onload = function () { img.style.display = 'block'; };
+      img.onerror = function () { img.style.display = 'none'; };
+      if (img.getAttribute('src') !== P.art) { img.style.display = 'none'; img.src = P.art; }
+    });
+  }
+  function showBig() { bigUntil = performance.now() + 5000; }
+  function timeText() {
+    return clock(position()) + (P.dur ? ' / ' + clock(P.dur) : '') +
+           (P.state === 'buffering' ? '  ·  loading' : P.state === 'paused' ? '  ·  paused' : '');
+  }
   function overlay() {
-    if (!showOv || !P.key) { ov.style.display = 'none'; return; }
-    ov.style.display = 'block';
-    ov.textContent = (P.title ? P.title + '  ·  ' : '') + clock(position()) + (P.dur ? ' / ' + clock(P.dur) : '') +
-                     (P.state === 'buffering' ? '  ·  loading' : P.state === 'paused' ? '  ·  paused' : '');
+    var bigOn = !!P.key && performance.now() < bigUntil;
+    if (bigOn) {
+      part(big, 't').textContent = P.title; part(big, 'a').textContent = P.artist; part(big, 'al').textContent = P.album;
+      part(big, 'tm').textContent = timeText();
+    }
+    big.className = bigOn ? 'on' : '';
+    if (!showOv || !P.key || bigOn) { ov.style.display = 'none'; return; }
+    ov.style.display = 'flex';
+    part(ov, 't').textContent = P.title;
+    part(ov, 'a').textContent = [P.artist, P.album].filter(Boolean).join('  ·  ');
+    part(ov, 'tm').textContent = timeText();
   }
 
   // ---------------- commands ----------------

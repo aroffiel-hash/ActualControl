@@ -39,5 +39,18 @@ The app id stays the same, so the tile, idle-off and switch rules need nothing.
   back by launching it. Nothing confirms that it really came back: unverified by nature.
 - Switching away stops playback: Jellyfin restarts at its home screen when it comes back (round 9, after sign-in).
   The server keeps the resume point, so "Continuar viendo" picks it up.
+- Resume (round 10): before a scene, a menu routine or Music mode takes the screen, the phone reads the TV's session
+  from the server (item, position, paused); after the switch back it waits for the restarted app to register, then
+  sends PlayNow with StartPositionTicks (and Pause if it was paused). Exact position; playing again 22-25 s after the
+  switch back. GET /jf/resume shows the last snapshot and what the restore did.
+
+## Music from Jellyfin (round 10)
+
+- The phone logs in with the owner's user (AuthenticateByName) and keeps the token in config.json "jellyfin"
+  (token, user_id); a 401 logs in again. jellyfin.py holds the calls.
+- Page: Music card, Jellyfin tab. Phone routes: /jf/artists, /jf/albums?artist=, /jf/playlists,
+  /jf/tracks?album=|playlist=, /jf/search?q=, /jf/recent, /jf/favorites, /jf/image/<id> (cached art).
+- Audio: Audio/<id>/universal (FLAC/MP3/AAC/M4A as they are, otherwise AAC from the server) into the usual 10 s
+  WAV segments. Play counts reach the server (start, progress, stop).
 - Jellyfin opened with the TV's own remote or Smart Hub is not seen at all (no tile launch): idle-off sees "no known
   app on screen", which with apps_complete off is the same 4 h rule.

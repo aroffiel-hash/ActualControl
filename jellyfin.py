@@ -214,7 +214,7 @@ def _items(query, limit=200):
     return [_item(i) for i in r.get("Items", [])]
 
 
-def artists(limit=500):
+def artists(limit=5000):
     r = api(f"/Artists/AlbumArtists?UserId={uid()}&SortBy=SortName&Limit={limit}&Fields=ImageTags&EnableTotalRecordCount=false")
     return [_item(i) for i in r.get("Items", [])]
 

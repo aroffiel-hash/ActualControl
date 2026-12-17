@@ -106,7 +106,8 @@ Full list: docs/decisions.md.
 | Music mode | done: YouTube / phone / Mac audio in 10 s WAV segments, 6 WebGL visualizers (19 presets, all >= 43 fps), 10/10 transport checks | tv_round_6, photos/music |
 | AVS presets (owner's Winamp folder) | done and closed: 26 presets on the AVS chip via webvs, all >= 24 fps; Milkdrop/Alchemy tuned to reference stills | tv_round_7, tv_round_8, photos/music/r8_* |
 | Phone Music folder | done: storage granted over adb, lists and plays | tv_round_8 |
-| Jellyfin (official Tizen app, built from source) | done: installed as AprZAARz4r.Jellyfin, tile, REST launch, idle-off and switch-back via "launched by us"; owner signed in; switching away (scene or menu routine) stops playback and Jellyfin comes back at home, position saved | tv_round_9, docs/jellyfin.md, photos/jellyfin |
+| Jellyfin (official Tizen app, built from source) | done: installed as AprZAARz4r.Jellyfin, tile, REST launch, idle-off and switch-back via "launched by us"; owner signed in; resume after a scene, menu routine or Music mode (exact position, playing again 22-25 s after the switch back) | tv_round_9, tv_round_10, docs/jellyfin.md, photos/jellyfin |
+| Jellyfin music in Music mode | done: Jellyfin tab on the page (search, artists, albums, playlists, recent, favorites), queue kind jf, cover overlay small + large, play reports, all visualizers; first segment 0.6-3.5 s | tv_round_10, photos/jellyfin/r10_* |
 | Screen section (remote) | done: ambient row + music card, tiles from config.json "screen", ids from tv-app/scenes/manifest.json | tv_round_6, photos/screen |
 
 ## 7. Backlog (priority order)
@@ -121,11 +122,8 @@ Full list: docs/decisions.md.
 6b. Recalibrate tools/eyes.py if the phone stays where it moved during round 8 (the fixed crop gives black frames).
     The values that worked for that position: SCREEN = (500, 150, 1100, 1300); FRAME = "perspective=x0=130:y0=377:
     x1=1238:y1=413:x2=68:y2=1008:x3=1255:y3=1027:sense=source,scale=1140:660"; WARP = "null".
-6d. Jellyfin resume after a switch: scenes and menu routines stop Jellyfin playback (the app restarts at home; the
-    server keeps the position). Fix idea: read the TV session's item and position from the Jellyfin API before the
-    switch, send PlayNow with StartPositionTicks after it (tools/jf_session.py shows the calls).
-6e. Jellyfin browse-and-cast through our own player (separate task): library on the phone page, direct stream or
-    server HLS, resume through the Jellyfin playstate API. Login is in the phone's config.json "jellyfin".
+6e. Jellyfin video through our own player (separate task): browse films and episodes on the phone page, direct
+    stream or server HLS, resume through the Jellyfin playstate API. Music already does this (round 10).
 6c. Fix the frame meter for scenes with a frame cap (it reported 243 fps for trails at fps=30).
 7. TV as a display (Mac screen to TV).
 8. Whisper subtitles for films without them.

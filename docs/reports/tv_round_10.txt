@@ -1,0 +1,73 @@
+ActualControl - TV round 10: Jellyfin resume after a switch, Jellyfin music in Music mode
+Date: 2026-12-17. TV muted the whole time (volume 28, as found in round 9). Jellyfin is in front at the end.
+
+SUMMARY
+- Resume after a switch works on all three paths that leave Jellyfin: a scene (Stars), a menu routine (Reset modes)
+  and Music mode. The episode comes back at exactly the second it left. It plays again 22-25 s after the switch back
+  was asked for, a few seconds over the ~20 s target: Jellyfin itself takes 14.5 s to start, then the remote
+  server needs ~10 s to start the stream.
+- Jellyfin music plays in Music mode: albums, playlists and tracks from the phone page's new Jellyfin tab, cover art
+  through the phone, a small corner overlay and a large one for 5 s at each track change, play reports to the
+  server (play counts went up), every visualizer including AVS. First segment ready in 0.6-3.5 s (target <= 4 s).
+- The login stays in the phone's config.json. The phone stores the access token there too (never the password in a
+  report, never either in the repo).
+
+A. RESUME AFTER A SWITCH (backlog 6d)
+   How: before anything that takes the screen from Jellyfin (a scene, a menu routine, Music mode), the phone reads
+   the TV's Jellyfin session from the server: item, position, paused. After the switch back, it waits until the
+   Jellyfin app has registered with the server again (it restarts, ~14 s), then sends
+   Sessions/<id>/Playing?playCommand=PlayNow&startPositionTicks=<position>, checks that it plays, and pauses it
+   again if it was paused. Nothing playing before the switch: nothing is sent.
+   Menu routines relaunch Jellyfin more than once (after the sound step and after the picture step). Only the first
+   relaunch restarts the app, so the wait is counted from that one; the first try counted from the last relaunch
+   and gave up. Fixed and re-run.
+
+   Test: Alex Mack "Hoop War" playing, then each switch. Positions from the Jellyfin server.
+   path              left at   resumed at   app back   play sent   playing   playing after the switch-back tap
+   Stars scene       50.1 s    50.1 s       14.5 s     15.0 s      24.8 s    ~22 s (external check)
+   Reset modes       35.6 s    35.6 s       -          -           -         ~9 s after the routine answered (71 s)
+   Music mode        36.0 s    36.0 s       14.4 s     14.9 s      25.2 s    ~24 s (Leave answered in 15 s)
+   (app back / play sent / playing: seconds after Jellyfin's launch was sent. For Reset modes the routine's own
+   final relaunch finds Jellyfin already up, so playback returns ~9 s after the routine finishes.)
+   Verdict: position exact every time. Time to playing 22-25 s, over the ~20 s target by the stream start on the
+   remote server; the app start alone is 14.5 s and cannot be shortened from our side.
+   Photo: docs/photos/jellyfin/r10_resumed_after_switch.jpg (Hoop War playing again after the switch).
+
+B. JELLYFIN MUSIC IN MUSIC MODE
+   1. Auth: AuthenticateByName with the owner's user; the token and user id are saved in the phone's config.json,
+      a 401 logs in again. Every call goes out with our own client name (ActualControl, device actualcontrol-phone).
+   2. Phone API: /jf/artists, /jf/albums?artist=, /jf/playlists, /jf/tracks?album=|playlist=, /jf/search?q=,
+      plus /jf/recent and /jf/favorites. Each item: id, name, type, duration, year, artist, album, track count, codec,
+      and image = /jf/image/<id>, which the phone fetches from the server and caches (~/tv/music/jfimg). The TV
+      app may fetch /jf/image/ too (same TV-only rule as the segments).
+      Library: 3043 album artists (7.2 s to list), 55 playlists, 7 recently added albums, 3 favorites.
+      Some albums have no cover on the server (they show a black square; nothing we can fix here).
+   3. Playback: tap = queue entry of kind "jf". ffmpeg reads Audio/<id>/universal (FLAC, MP3, AAC, M4A served
+      as they are; anything else, e.g. Vorbis, transcoded to AAC by the server) and cuts the existing 10 s WAV
+      segments as it arrives.
+      Start latency (tap on the page to sound on the TV):
+        with Music mode already on screen: 0.81 s (FLAC, segment already being cut), 1.95, 2.06, 2.98, 4.97 s
+          (Vorbis, server transcode)
+        from another app (includes launching our TV app): 6.40, 6.68, 7.37 s
+      First segment ready (target <= 4 s): 0.64, 0.89, 0.94 s (FLAC direct); 1.05, 1.15, 1.51, 1.98, 3.48 s
+      (Vorbis via transcode). All within target. Underruns: 0.
+   4. TV overlay: small one in the bottom-left corner while the "Title on screen" option is on: cover, title,
+      artist · album, elapsed / total. Large one centred for 5 s at every track change: big cover, title, artist,
+      album, time. The same overlay now shows for YouTube tracks too (YouTube thumbnail as the cover).
+      Photos: docs/photos/jellyfin/r10_overlay_large.jpg (Cro Magnon "Skre", 0:02 after the change),
+              docs/photos/jellyfin/r10_overlay_small.jpg (same track at 0:12).
+   5. Play reports: start, progress every 10 s (and on pause/resume), stop on track change, end or leave.
+      Server check afterwards: Sahib played 2x, Skre 1x, Tears For Fears 5x, all "played", last-played times match
+      the test. The server keeps no resume point for music tracks (expected for audio).
+   6. Page: the Music card has three source tabs: YouTube | Local | Jellyfin. Jellyfin: search box, Artists /
+      Albums / Playlists, a Back button while browsing, "Recently added" and "Favorites" lists. Every album,
+      playlist and track has Play (plays now, right after the current one) and + (adds to the end); tapping an
+      artist opens their albums, an album or playlist its tracks. Local is the former "Phone and Mac files" list.
+      Screenshot: docs/photos/jellyfin/r10_page_jellyfin_tab.jpg.
+   7. Visualizers: Milkdrop presets and AVS ("Justin - groove") ran with Jellyfin audio; overlay stays on top.
+      Photo: docs/photos/jellyfin/r10_overlay_on_avs.jpg. Idle-off: /idle said "music playing" while it ran.
+
+C. NOT DONE / LIMITS
+   - Resume takes 22-25 s, not ~20 s (see A).
+   - The Artists list is long (3043); search is the quicker way in.
+   - TV app is 1.0.36 (overlay). Tests: idle 18/18, monitor 19/19, holes ok.

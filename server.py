@@ -1452,6 +1452,8 @@ svg.ic{width:16px;height:16px;vertical-align:-3px;margin-right:4px;fill:none;str
 .app.now{border-color:var(--ok);box-shadow:0 0 16px #3ecf8e44}
 .pre button{padding:11px 2px;font-weight:600;border:2px solid transparent;min-width:0}
 .pre button small{display:block;font-weight:400;font-size:11px;color:var(--dim);margin-top:4px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.msrc button.on{background:#ffffff1f;border-color:var(--ok)}
+#msjf .res img{width:56px;aspect-ratio:1}
 .pre button.on,.timers button.on{border-color:var(--ok);box-shadow:0 0 12px #3ecf8e44}
 .pre button.off small{color:#c9787d}
 .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
@@ -1940,9 +1942,10 @@ SEARCH_HTML = """ <div class=line><input type=search id=ys placeholder="Search Y
 """
 SEARCH_JS = r"""const dur=s=>!s?'':(s>=3600?Math.floor(s/3600)+':'+String(Math.floor(s%3600/60)).padStart(2,'0'):Math.floor(s/60))+':'+String(Math.floor(s%60)).padStart(2,'0');
 const sendJson=(u,o)=>post(u,o===undefined?undefined:JSON.stringify(o));
+const thumbSrc=t=>/[\/:]/.test(t)?t:'https://i.ytimg.com/vi/'+t+'/mqdefault.jpg';
 function row(title,under,thumb,buttons){
   const d=document.createElement('div');d.className='res';
-  if(thumb){const i=document.createElement('img');i.src='https://i.ytimg.com/vi/'+thumb+'/mqdefault.jpg';i.alt='';i.loading='lazy';d.append(i)}
+  if(thumb){const i=document.createElement('img');i.src=thumbSrc(thumb);i.alt='';i.loading='lazy';d.append(i)}
   const t=document.createElement('div');t.textContent=title;const s=document.createElement('span');s.textContent=under;t.append(s);d.append(t);
   buttons.forEach(([label,fn])=>{const b=document.createElement('button');b.textContent=label;b.onclick=e=>{e.stopPropagation();fn()};d.append(b)});
   return d;
@@ -1988,8 +1991,17 @@ setInterval(loadQueue,5000);loadQueue();
 # Interference and Trails join if their re-tests pass, Fluid only if the owner likes its photo).
 MUSIC_HTML = """<div id=mu>
  <div class=sub>Music</div>
- <div class=line><input type=search id=mus placeholder="YouTube link or search" enterkeyhint=go aria-label="YouTube link or search"><button id=musgo>Go</button></div>
- <div id=mures></div>
+ <div class="seg msrc" id=msrc style="grid-template-columns:repeat(3,1fr);margin-top:8px"><button data-src=yt class=on>YouTube</button><button data-src=local>Local</button><button data-src=jf>Jellyfin</button></div>
+ <div id=msyt><div class=line><input type=search id=mus placeholder="YouTube link or search" enterkeyhint=go aria-label="YouTube link or search"><button id=musgo>Go</button></div>
+ <div id=mures></div></div>
+ <div id=mslocal hidden><div id=mulib></div></div>
+ <div id=msjf hidden>
+  <div class=line><input type=search id=jfq placeholder="Search Jellyfin" enterkeyhint=go aria-label="Search Jellyfin"><button id=jfgo>Go</button></div>
+  <div class="row c3"><button data-b=artists>Artists</button><button data-b=albums>Albums</button><button data-b=playlists>Playlists</button></div>
+  <div id=jfnav class=line hidden><button id=jfback style="flex:none">‹ Back</button><b id=jftitle style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></b></div>
+  <div id=jfres></div>
+  <div id=jfhome><div class=sub>Recently added</div><div id=jfrecent></div><div class=sub style="margin-top:10px">Favorites</div><div id=jffav></div></div>
+ </div>
  <div id=munow class=res hidden><img id=muimg alt=""><div><b id=mutitle></b><span id=mustate></span></div></div>
  <div class="row c4" style="margin-top:10px"><button id=muprev aria-label=Previous>Prev</button><button id=muplay>Play</button><button id=munext aria-label=Next>Next</button><button id=muleave>Leave</button></div>
  <div class=line><span id=mut style="flex:none">0:00</span><input type=range id=museek min=0 max=100 step=1 value=0 style="flex:1" aria-label=Position><span id=mud style="flex:none">0:00</span></div>
@@ -2001,7 +2013,6 @@ MUSIC_HTML = """<div id=mu>
  <div class=line><span>Change on big beats</span><input type=checkbox id=mubeat checked></div>
  <div class=line><span>Title on screen</span><input type=checkbox id=muov checked></div>
  <details id=muqd><summary>Queue <span id=muqn class=sub></span></summary><div id=muq></div></details>
- <details id=mulibd><summary>Phone and Mac files</summary><div id=mulib></div></details>
 </div>
 
 """
@@ -2014,7 +2025,7 @@ let mst=null,mseeking=false,mpre='';
 function mshow(j){
   mst=j;const now=j.now,tv=j.tv||{};
   $('munow').hidden=!now;
-  if(now){$('mutitle').textContent=(now.title||'');const im=$('muimg');im.hidden=!now.thumb;if(now.thumb)im.src='https://i.ytimg.com/vi/'+now.thumb+'/mqdefault.jpg';
+  if(now){$('mutitle').textContent=(now.title||'');const im=$('muimg');im.hidden=!now.thumb;if(now.thumb)im.src=thumbSrc(now.thumb);
     const st=!j.on_tv?'not on the TV':tv.state==='buffering'?'loading…':tv.state||'';
     $('mustate').textContent=[st,now.state==='starting'?'getting the audio…':now.state==='error'?(now.msg||'error'):''].filter(Boolean).join(' · ')}
   $('muplay').textContent=tv.state==='playing'?'Pause':'Play';
@@ -2073,12 +2084,44 @@ all('#muchips .vchip',b=>b.onclick=()=>{const v=b.dataset.vis;
 $('murot').onchange=()=>mcmd({op:'opts',rotate:Number($('murot').value)});
 $('muov').onchange=()=>mcmd({op:'opts',overlay:$('muov').checked});
 $('mubeat').onchange=()=>mcmd({op:'opts',beat:$('mubeat').checked});
-$('mulibd').ontoggle=async()=>{if(!$('mulibd').open)return;const box=$('mulib');box.textContent='Loading…';
+async function mlocal(){const box=$('mulib');box.textContent='Loading…';
   try{const j=await (await fetch('/music/library')).json();box.textContent='';
     const add=(name,sub,o)=>box.append(row(name,sub,null,[['Play',()=>mcmd(Object.assign({op:'add',play:true,title:name},o))],['+',()=>mcmd(Object.assign({op:'add',title:name},o))]]));
     j.phone.forEach(f=>add(f.name,'phone',{phone:f.key}));j.mac.forEach(f=>add(f.name,'Mac',{mac:f.id}));
     if(!j.phone.length&&!j.mac.length)box.textContent=j.mac_on?'No music files found':'No files on the phone, and the Mac is not sharing'}
-  catch(e){box.textContent='Server offline'}};
+  catch(e){box.textContent='Server offline'}}
+// source tabs: YouTube, Local (phone and Mac files), Jellyfin
+let msrc='yt',jfloaded=false;
+all('#msrc button',b=>b.onclick=()=>{msrc=b.dataset.src;all('#msrc button',x=>x.classList.toggle('on',x===b));
+  $('msyt').hidden=msrc!=='yt';$('mslocal').hidden=msrc!=='local';$('msjf').hidden=msrc!=='jf';
+  if(msrc==='local')mlocal();if(msrc==='jf'&&!jfloaded){jfloaded=true;jfhome()}});
+// Jellyfin: lists come from the phone (/jf/...), pictures too (/jf/image/<id>), so the server's login never reaches this page
+const jfget=async u=>{try{const j=await (await fetch(u)).json();if(!j.ok){say(j.msg||'Jellyfin did not answer',true);return null}return j.items}catch(e){say('Server offline',true);return null}};
+const jfsub=x=>[x.type==='MusicAlbum'?(x.artist||'album'):x.type==='Playlist'?'playlist':x.type==='MusicArtist'?'artist':x.artist,
+  x.type==='MusicAlbum'?x.year:x.type==='Audio'?x.album:null,x.count?x.count+' tracks':null,x.duration?dur(x.duration):null].filter(Boolean).join(' · ');
+function jfrow(x){
+  const add=(o,play)=>mcmd(Object.assign({op:'add'},o,play?{play:true,next:true}:{}));
+  const o=x.type==='MusicAlbum'?{jf_album:x.id}:x.type==='Playlist'?{jf_playlist:x.id}:x.type==='Audio'?{jf:x.id}:null;
+  const r=row(x.name||'',jfsub(x),x.image,o?[['Play',()=>add(o,true)],['+',()=>add(o,false)]]:[]);
+  if(!x.image){const ph=document.createElement('img');ph.alt='';r.prepend(ph)}
+  r.onclick=x.type==='MusicArtist'?()=>jfopen(x.name,'/jf/albums?artist='+x.id):x.type==='MusicAlbum'?()=>jfopen(x.name,'/jf/tracks?album='+x.id)
+    :x.type==='Playlist'?()=>jfopen(x.name,'/jf/tracks?playlist='+x.id):()=>add(o,false);
+  return r}
+const jfstack=[];
+async function jfopen(title,url,back){
+  if(!back)jfstack.push([title,url]);$('jfnav').hidden=false;$('jftitle').textContent=title;$('jfhome').hidden=true;
+  const box=$('jfres');box.textContent='Loading…';const items=await jfget(url);box.textContent='';
+  if(!items)return;if(!items.length){box.textContent='Nothing here';return}
+  items.forEach(x=>box.append(jfrow(x)))}
+async function jfhome(){
+  for(const [id,url] of [['jfrecent','/jf/recent'],['jffav','/jf/favorites']]){const box=$(id);box.textContent='Loading…';
+    const items=await jfget(url);box.textContent='';if(!items)continue;if(!items.length)box.textContent='Nothing yet';
+    items.slice(0,12).forEach(x=>box.append(jfrow(x)))}}
+$('jfback').onclick=()=>{jfstack.pop();if(jfstack.length){const [t,u]=jfstack[jfstack.length-1];jfopen(t,u,true)}
+  else{$('jfnav').hidden=true;$('jfres').textContent='';$('jfhome').hidden=false}};
+all('#msjf [data-b]',b=>b.onclick=()=>{jfstack.length=0;jfopen(b.textContent,'/jf/'+b.dataset.b)});
+const jfsearch=()=>{const q=$('jfq').value.trim();if(!q)return;$('jfq').blur();jfstack.length=0;jfopen('“'+q+'”','/jf/search?q='+encodeURIComponent(q))};
+$('jfgo').onclick=jfsearch;$('jfq').onkeydown=e=>{if(e.key==='Enter')jfsearch()};
 }
 """
 
@@ -2314,9 +2357,32 @@ def music_item(body):
         if not p:
             return None, "no such file on the phone"
         return {"key": body["phone"], "kind": "phone", "ref": p, "title": os.path.splitext(os.path.basename(p))[0][:200]}, "ok"
+    if body.get("jf") and re.fullmatch(r"[0-9a-f]{32}", str(body["jf"])):
+        t = body.get("track") if isinstance(body.get("track"), dict) else None
+        t = t or jellyfin.info(body["jf"])
+        return jf_queue_item(t), "ok"
     if body.get("mac") and re.fullmatch(r"[0-9a-f]{12}", str(body["mac"])):
         return {"key": "mac-" + body["mac"], "kind": "mac", "ref": body["mac"], "title": str(body.get("title") or "Mac file")[:200]}, "ok"
     return None, "nothing to play"
+
+
+def jf_queue_item(t):
+    """A Jellyfin track (jellyfin._item) as a queue entry. The key keeps 12 hex digits of the id (the segment routes'
+    shape); ref keeps the whole id."""
+    return {"key": "jf-" + t["id"][:12], "kind": "jf", "ref": t["id"], "title": (t.get("name") or "Jellyfin track")[:200], "thumb": t.get("image"),
+            "duration": t.get("duration"), "artist": t.get("artist"), "album": t.get("album"), "image": t.get("image"), "codec": t.get("codec")}
+
+
+def music_items(body):
+    """One entry, or every track of a Jellyfin album or playlist ({jf_album: id} / {jf_playlist: id})."""
+    for k, arg in (("jf_album", "album"), ("jf_playlist", "playlist")):
+        if body.get(k):
+            if not re.fullmatch(r"[0-9a-f]{32}", str(body[k])):
+                return [], "not a Jellyfin id"
+            tr = jellyfin.tracks(**{arg: body[k]})
+            return [jf_queue_item(t) for t in tr], (f"{len(tr)} tracks" if tr else "no tracks there")
+    item, msg = music_item(body)
+    return ([item] if item else []), msg
 
 
 def seg_list(key):
@@ -2345,6 +2411,9 @@ def music_source(item, job):
     """(input for ffmpeg, extra ffmpeg args): a direct URL from the Mac (fast) or from yt-dlp here (slow), or a file."""
     if item["kind"] == "phone":
         return item["ref"], []
+    if item["kind"] == "jf":
+        job.update(via="jellyfin", title=item.get("title"), duration=item.get("duration"))
+        return jellyfin.audio_url(item["ref"]), ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
     if item["kind"] == "mac":
         if not movie_ctl.HOST["base"]:
             raise RuntimeError("the Mac is not sharing")
@@ -2464,8 +2533,10 @@ def music_start(index, at=0.0):
     base = QUEUE_URL.rsplit("/queue", 1)[0]
     tvapp_send({"music": {"op": "opts", "volume": MUSIC["volume"], "rotate": MUSIC["rotate"], "overlay": MUSIC["overlay"], "beat": MUSIC["beat"], "decoder": MUSIC["decoder"],
                                      "skip": CONFIG.get("music_rotation_off", [])}})
+    art = (base + item["image"]) if item.get("image") else (f"https://i.ytimg.com/vi/{item['ref']}/hqdefault.jpg" if item["kind"] == "yt" else "")
     n = tvapp_send({"music": {"op": "load", "key": item["key"], "base": f"{base}/music/seg/{item['key']}/", "info": f"{base}/music/info/{item['key']}",
-                              "title": job.get("title") or item.get("title"), "duration": job.get("duration") or item.get("duration"), "start": at}})
+                              "title": job.get("title") or item.get("title"), "duration": job.get("duration") or item.get("duration"), "start": at,
+                              "artist": item.get("artist") or "", "album": item.get("album") or "", "art": art}})
     # get the next one ready while this one plays
     if index + 1 < len(MUSIC["queue"]):
         threading.Timer(15, lambda: music_prepare(MUSIC["queue"][index + 1]) if index + 1 < len(MUSIC["queue"]) else None).start()
@@ -2476,16 +2547,23 @@ def music_cmd(body):
     op = body.get("op")
     tv_on_music = TVAPP["scene"].split("?")[0] == "music" and TVAPP["clients"]
     if op == "add":
-        item, msg = music_item(body)
-        if not item:
+        try:
+            items, msg = music_items(body)
+        except Exception as e:          # Jellyfin unreachable or refused
+            return False, f"Jellyfin: {type(e).__name__}: {e}"[:160]
+        if not items:
             return False, msg
         with MUSIC_LOCK:
-            MUSIC["queue"].append(item)
-            at = len(MUSIC["queue"]) - 1
+            if body.get("play") and body.get("next"):       # play now: right after the current one
+                at = MUSIC["index"] + 1 if MUSIC["index"] >= 0 else len(MUSIC["queue"])
+                MUSIC["queue"][at:at] = items
+            else:
+                at = len(MUSIC["queue"])
+                MUSIC["queue"].extend(items)
         if body.get("play"):
             return music_start(at)
-        music_prepare(item)
-        return True, "added to the music queue"
+        music_prepare(items[0])
+        return True, f"added {len(items)} to the music queue" if len(items) > 1 else "added to the music queue"
     if op == "jump":
         return music_start(int(body.get("n", 0)))
     if op in ("next", "prev"):
@@ -2666,9 +2744,42 @@ def ambient_rotator():
             note("ambient", rotate_error=str(e))
 
 
+JF_REP = {"key": None, "id": None, "pos": 0.0, "paused": False, "last": 0.0, "dur": 0}
+
+
+def jf_track_report(rep):
+    """Tell Jellyfin what the TV plays (start, progress every 10 s or on pause, stop), so play counts and resume
+    points stay right on the server. Network calls go to a thread; the TV reports every second."""
+    key, state = rep.get("key"), rep.get("state")
+    item = next((q for q in MUSIC["queue"] if q["key"] == key and q["kind"] == "jf"), None)
+    calls = []
+    if JF_REP["key"] and (JF_REP["key"] != key or state in ("idle", "ended")):
+        end = JF_REP["dur"] if state == "ended" and JF_REP["key"] == key else JF_REP["pos"]
+        calls.append(("stop", JF_REP["id"], end, False))
+        JF_REP.update(key=None, id=None)
+    if item and state in ("playing", "paused"):
+        pos, paused = float(rep.get("t") or 0), state == "paused"
+        if JF_REP["key"] != key:
+            calls.append(("start", item["ref"], pos, paused))
+            JF_REP.update(key=key, id=item["ref"], last=time.time(), dur=item.get("duration") or rep.get("dur") or 0)
+        elif time.time() - JF_REP["last"] >= 10 or paused != JF_REP["paused"]:
+            calls.append(("progress", item["ref"], pos, paused))
+            JF_REP["last"] = time.time()
+        JF_REP.update(pos=pos, paused=paused)
+    if calls:
+        def send():
+            for kind, item_id, pos, paused in calls:
+                ok = jellyfin.report(kind, item_id, pos, paused)
+                if kind != "progress":
+                    note("jellyfin", report=kind, pos=round(pos, 1), ok=ok)
+        threading.Thread(target=send, daemon=True).start()
+
+
 def music_report(rep):
     """What the TV app's music page says every second (and at once on a change)."""
     prev = MUSIC["tv"].get("state")
+    if rep.get("state") != "ready" and jellyfin.configured():
+        jf_track_report(rep)
     if rep.get("state") == "ready":
         if isinstance(rep.get("sr"), (int, float)) and 8000 <= rep["sr"] <= 192000:
             MUSIC["rate"] = int(rep["sr"])
@@ -2814,6 +2925,13 @@ def ws_frame(opcode, payload=b""):
     return bytes([0x80 | opcode, 127]) + struct.pack(">Q", n) + payload
 
 
+JF_ROUTES = {"/jf/artists": lambda a: jellyfin.artists(), "/jf/albums": lambda a: jellyfin.albums(a.get("artist")),
+             "/jf/playlists": lambda a: jellyfin.playlists(),
+             "/jf/tracks": lambda a: jellyfin.tracks(album=a.get("album"), playlist=a.get("playlist")) if (a.get("album") or a.get("playlist")) else [],
+             "/jf/search": lambda a: jellyfin.search(a["q"][:80]) if a.get("q", "").strip() else [],
+             "/jf/recent": lambda a: jellyfin.recent(), "/jf/favorites": lambda a: jellyfin.favorites()}
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"      # keep-alive; every response carries Content-Length
     timeout = 60                       # an idle kept-alive connection gives its thread back
@@ -2822,7 +2940,7 @@ class Handler(BaseHTTPRequestHandler):
         host, origin = self.headers.get("Host", ""), self.headers.get("Origin")
         if own_address(host) and origin in (None, f"http://{host}"):
             return False
-        if self.path.split("?")[0].startswith(("/music/file/", "/music/seg/", "/music/info/")) and own_address(host) and self.client_address[0] == TV_IP:
+        if self.path.split("?")[0].startswith(("/music/file/", "/music/seg/", "/music/info/", "/jf/image/")) and own_address(host) and self.client_address[0] == TV_IP:
             return False        # the TV app's <audio> element fetching a track (Phase 6c)
         if self.path.split("?")[0] == "/tvapp" and own_address(host) and self.client_address[0] == TV_IP:
             return False        # our own TV app (it sends the origin of a local widget); only the TV itself, only this path
@@ -2941,6 +3059,10 @@ class Handler(BaseHTTPRequestHandler):
             self.thumb(path[len("/thumb/"):])
         elif path == "/music/library":
             self._json(200, music_library())
+        elif path.startswith("/jf/image/"):
+            self.jf_image(path[len("/jf/image/"):])
+        elif path in JF_ROUTES:
+            self.jf_list(path)
         elif re.fullmatch(r"/music/info/[a-z]{2,3}-[A-Za-z0-9_-]{11,12}", path):
             self._json(200, music_info(path.split("/")[3]), cors=True)
         elif re.fullmatch(r"/music/seg/[a-z]{2,3}-[A-Za-z0-9_-]{11,12}/\d{1,4}", path):
@@ -2955,6 +3077,32 @@ class Handler(BaseHTTPRequestHandler):
             self.events()
         else:
             self._json(404, {"ok": False, "msg": "not found"})
+
+    def jf_list(self, path):
+        q = urllib.parse.parse_qs(self.path.partition("?")[2])
+        arg = {k: v[0] for k, v in q.items() if v and k in ("artist", "album", "playlist", "q")}
+        for k in ("artist", "album", "playlist"):
+            if k in arg and not re.fullmatch(r"[0-9a-f]{32}", arg[k]):
+                return self._json(400, {"ok": False, "msg": "not a Jellyfin id"})
+        if not jellyfin.configured():
+            return self._json(200, {"ok": False, "msg": "Jellyfin is not set up"})
+        try:
+            items = JF_ROUTES[path](arg)
+        except Exception as e:
+            return self._json(200, {"ok": False, "msg": f"Jellyfin: {type(e).__name__}: {e}"[:160]})
+        self._json(200, {"ok": True, "items": items})
+
+    def jf_image(self, item_id):
+        data, ctype = (jellyfin.image(item_id) if re.fullmatch(r"[0-9a-f]{32}", item_id) and jellyfin.configured() else (None, None))
+        if not data:
+            return self._json(404, {"ok": False, "msg": "no picture"})
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "public, max-age=2592000")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(data)
 
     def thumb(self, name):
         try:

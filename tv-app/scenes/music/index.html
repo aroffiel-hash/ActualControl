@@ -1,8 +1,22 @@
 <!DOCTYPE html><html><head><base href="../"><meta charset="utf-8"><title>music</title>
 <style>html,body{margin:0;height:100%;background:#000;overflow:hidden;cursor:none}
 #c{position:absolute;left:0;top:0;width:100%;height:100%;image-rendering:auto}
-#ov{position:absolute;left:3vw;bottom:3vh;color:#fff;opacity:.45;font:300 2.6vh sans-serif;max-width:70vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:none}</style></head>
-<body><canvas id="c"></canvas><div id="ov"></div>
+#ov{position:absolute;left:3vw;bottom:3.5vh;display:none;align-items:center;gap:1.4vw;color:#fff;opacity:.6;font:300 2.3vh sans-serif;max-width:60vw;
+ text-shadow:0 0 .6vh #000}
+#ov img,#big img{display:none;object-fit:cover;background:#111;box-shadow:0 .4vh 2vh rgba(0,0,0,.6)}
+#ov img{width:7.5vh;height:7.5vh;border-radius:.6vh;flex:none}
+#ov .t,#big .t{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#ov .a,#ov .tm,#big .a,#big .al,#big .tm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.8}
+#ov div{min-width:0}
+#big{position:absolute;left:7vw;top:50%;transform:translateY(-50%);display:flex;align-items:center;gap:3.5vw;color:#fff;font:300 3.2vh sans-serif;
+ max-width:86vw;opacity:0;transition:opacity .8s;pointer-events:none;text-shadow:0 0 1vh #000}
+#big.on{opacity:.95}
+#big img{width:34vh;height:34vh;border-radius:1.2vh;flex:none}
+#big .t{font-size:6vh;line-height:1.15;margin-bottom:1.2vh;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+#big .a{font-size:3.8vh}#big .al{font-size:3vh;margin-top:.4vh}#big .tm{font-size:2.6vh;margin-top:2vh}
+#big div{min-width:0}</style></head>
+<body><canvas id="c"></canvas><div id="ov"><img alt=""><div><div class="t"></div><div class="a"></div><div class="tm"></div></div></div>
+<div id="big"><img alt=""><div><div class="t"></div><div class="a"></div><div class="al"></div><div class="tm"></div></div></div>
 <!-- Music mode (round 6): player + analyser + visualizers. Original (ActualControl), no vendored code.
      ?vis=milk|alchemy|dotplane|bars|battery|ambience &preset=n -->
 <script src="common.js"></script>
