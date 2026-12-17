@@ -65,3 +65,18 @@ the position and restarts there as the subtitle change does.
 8. Install and update: `tools/tvapp_install.sh` bumps the version in `config.xml`, TV On, one command.
 9. Risks: certificate expiry, Samsung changing Developer mode behaviour in a firmware update, and a firmware that
    rejects dev-signed apps after the TV is reset.
+
+## Phase 6b, ambient scenes (take two: benchmark first)
+
+Scope changed on 2026-12-17: benchmark first, then five original candidates written to that budget. Full numbers are in
+docs/tv-bench.md. The owner picks from docs/photos/ambient/, and only picked scenes get tiles (`AMBIENT_TILES` in
+server.py, empty until then). Final settings per scene:
+- Ink: `scenes/ink.html`, 480x270 (scale 0.25), 3 octaves, 46.9 fps.
+- Interference: `scenes/plasma.html`, 960x540, 59.8 fps.
+- Lava lamp: `scenes/lava.html`, 960x540, 8 blobs, 58.4 fps.
+- Trails: `scenes/trails.html`, 960x540, 8k particles, 58.2 fps (54% JS busy; cap at 30 fps if picked).
+- Stars: `scenes/stars.html`, 1920x1080, 3x1500 stars, 58.9 fps.
+- Fluid (earlier scope, kept): `scenes/fluid.html`, sim 128 / dye 512, no bloom, 32.5 fps.
+- Field (earlier scope, kept): `scenes/field.html`, works on the Mac, not measured on the TV.
+Routes: POST /ambient/<scene> (body {"q": settings, "bright": 0-100}), POST /ambient/off, POST /ambient/bright/<n>.
+Idle-off: a showing scene is "ambient scene", off after ambient_off_minutes (default 120).

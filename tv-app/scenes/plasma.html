@@ -1,0 +1,23 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>ambient</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}</style></head><body>
+<script src="common.js"></script><script src="shader-scene.js"></script>
+<script>
+// Interference. Original (ActualControl). Four sine fields summed, mapped through smooth bands of a fixed
+// four-colour palette (black, plum, rose, dusty peach). No hue cycling; the bands move about one width per 10 s.
+window.SCENE_NAME = 'plasma';
+try {
+  runShader('precision mediump float; varying vec2 v; uniform float t; uniform vec2 res;\n' +
+  'void main(){\n' +
+  '  vec2 p = (v - .5) * vec2(res.x/res.y, 1.) * 4.;\n' +
+  '  float T = t * .06;\n' +
+  '  vec2 c = vec2(sin(T*.7)*2.5, cos(T*.5)*1.6);\n' +
+  '  float s = sin(p.x*.9 + T) + sin((p.y + T*.8)*1.1) + sin((p.x + p.y)*.6 - T*.6) + sin(length(p - c)*1.4 - T*1.3);\n' +
+  '  float k = s * .25 * .5 + .5;\n' +                          // 0..1
+  '  vec3 c0 = vec3(0.), c1 = vec3(.16,.07,.21), c2 = vec3(.46,.20,.29), c3 = vec3(.78,.55,.42);\n' +
+  '  vec3 col = mix(c0, c1, smoothstep(.30, .50, k));\n' +
+  '  col = mix(col, c2, smoothstep(.60, .80, k));\n' +
+  '  col = mix(col, c3, .35 * smoothstep(.84, .96, k));\n' +
+  '  gl_FragColor = vec4(min(col, vec3(.85)), 1.);\n' +
+  '}', { scale: 0.5 });
+} catch (e) { sceneError(e.message || e); }
+</script></body></html>

@@ -73,7 +73,7 @@
     if (!c.scene) { frame.src = 'about:blank'; frame.style.display = 'none'; current = ''; return send('scene:'); }
     if (!/^[a-z]+$/.test(c.scene)) return send('err:bad scene');
     current = c.scene + (c.q ? '?' + c.q : '');
-    frame.src = 'scenes/' + c.scene + '.html' + (c.q ? '?' + c.q : '');
+    frame.src = (c.scene === 'bench' ? 'bench/index' : 'scenes/' + c.scene) + '.html' + (c.q ? '?' + c.q : '');
     frame.style.display = 'block';
     document.body.focus();
     send('scene:' + current);
@@ -82,5 +82,6 @@
     var d = e.data || {};
     if (d.kind === 'scene-stat') send('stat:' + JSON.stringify(d));
     else if (d.kind === 'scene-error') send('err:' + d.msg);
+    else if (d.kind === 'bench') send('bench:' + JSON.stringify(d));
   });
 })();

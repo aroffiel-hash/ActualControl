@@ -1,0 +1,60 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>ambient</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}</style></head><body>
+<script src="common.js"></script><script src="shader-scene.js"></script>
+<script>
+// Trails. Original (ActualControl), in the spirit of fieldplay. ?n=10000 particles move through a slowly changing
+// flow field (positions on the CPU), drawn as points into a feedback buffer that fades each frame, so each particle
+// leaves a short trail. Two colours on black. ?scale=0.5 render resolution.
+window.SCENE_NAME = 'trails';
+try {
+  var Q = sceneParams(), N = Math.max(1000, Math.min(200000, +(Q.n || 8000)));
+  var pos, buf, kbuf, P, fadeP, showP, tex = [], fb = [], cur = 0, lastT = 0;
+  runShader(null, { scale: 0.5,
+    setup: function (c) {
+      var gl = c.gl, asp = c.W / c.H;
+      pos = new Float32Array(N * 2); var ks = new Float32Array(N);
+      for (var i = 0; i < N; i++) { pos[i * 2] = (Math.random() * 2 - 1) * asp; pos[i * 2 + 1] = Math.random() * 2 - 1; ks[i] = Math.random(); }
+      buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.DYNAMIC_DRAW);
+      kbuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, kbuf); gl.bufferData(gl.ARRAY_BUFFER, ks, gl.STATIC_DRAW);
+      P = makeProgram('attribute vec2 a; attribute float k; uniform float asp; varying float vk;\n' +
+        'void main(){ vk = k; gl_Position = vec4(a.x/asp, a.y, 0., 1.); gl_PointSize = 1.6; }',
+        'precision mediump float; varying float vk;\n' +
+        'void main(){ vec3 c1 = vec3(.16,.55,.62), c2 = vec3(.93,.78,.55); gl_FragColor = vec4(mix(c1, c2, step(.82, vk)) * .32, 1.); }');
+      gl.bindAttribLocation(P, 1, 'k'); gl.linkProgram(P);
+      fadeP = makeProgram(c.vs, 'precision mediump float; varying vec2 v; uniform sampler2D s;\n' +
+        'void main(){ vec3 c = texture2D(s, v).rgb; gl_FragColor = vec4(max(c * .955 - 1.5/255., 0.), 1.); }');
+      showP = makeProgram(c.vs, 'precision mediump float; varying vec2 v; uniform sampler2D s; void main(){ gl_FragColor = vec4(min(texture2D(s, v).rgb, vec3(.85)), 1.); }');
+      for (var j = 0; j < 2; j++) { var t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, c.W, c.H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        var f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+        gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); tex.push(t); fb.push(f); }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    },
+    draw: function (c, t) {
+      var gl = c.gl, asp = c.W / c.H, dt = Math.min(0.1, lastT ? t - lastT : 0.016); lastT = t;
+      var T = t * 0.03, sp = 0.09 * dt;
+      for (var i = 0; i < N; i++) {
+        var j = i * 2, x = pos[j], y = pos[j + 1];
+        var vx = Math.sin(y * 1.3 + T) + 0.5 * Math.sin(x * 2.1 - T * 0.7);
+        var vy = Math.cos(x * 1.1 - T * 0.8) + 0.5 * Math.cos(y * 1.7 + T * 0.5);
+        x += vx * sp; y += vy * sp;
+        if (x < -asp || x > asp || y < -1 || y > 1 || Math.random() < 0.002) { x = (Math.random() * 2 - 1) * asp; y = Math.random() * 2 - 1; }
+        pos[j] = x; pos[j + 1] = y;
+      }
+      gl.viewport(0, 0, c.W, c.H);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb[1 - cur]);
+      gl.useProgram(fadeP); gl.bindTexture(gl.TEXTURE_2D, tex[cur]); c.quad();
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+      gl.useProgram(P); gl.uniform1f(gl.getUniformLocation(P, 'asp'), asp);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, pos);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, kbuf); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 0, 0);
+      gl.drawArrays(gl.POINTS, 0, N); gl.disableVertexAttribArray(1); gl.disable(gl.BLEND);
+      cur = 1 - cur;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.useProgram(showP); gl.bindTexture(gl.TEXTURE_2D, tex[cur]); c.quad();
+    } });
+  window.SCENE_OPTS.n = N;
+} catch (e) { sceneError(e.message || e); }
+</script></body></html>

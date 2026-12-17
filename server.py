@@ -251,7 +251,7 @@ def app_color(key):
     return "#9aa4b8"
 
 
-ICONS = {"power": "<path d=\"M12 3v8\"/><path d=\"M6.4 6.6a8 8 0 1 0 11.2 0\"/>", "minus": "<path d=\"M5 12h14\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "volume-off": "<path d=\"M11 5 6 9H3v6h3l5 4V5z\"/><path d=\"m16 9 5 6M21 9l-5 6\"/>", "movie": "<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"M7 5v14M17 5v14M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4\"/>", "moon": "<path d=\"M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z\"/>", "ball": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"m12 8 3.5 2.5-1.3 4.1H9.8L8.5 10.5z\"/><path d=\"M12 3v5M15.5 10.5 20 9M14.2 14.6l2.6 3.7M9.8 14.6l-2.6 3.7M8.5 10.5 4 9\"/>", "bed": "<path d=\"M3 18V7M3 14h18v4M21 14v-2a3 3 0 0 0-3-3h-7v5\"/><circle cx=\"7\" cy=\"11\" r=\"1.6\"/>", "refresh": "<path d=\"M20 11a8 8 0 0 0-14.5-4.5L4 8\"/><path d=\"M4 4v4h4\"/><path d=\"M4 13a8 8 0 0 0 14.5 4.5L20 16\"/><path d=\"M20 20v-4h-4\"/>", "spinner": "<path d=\"M12 3a9 9 0 1 0 9 9\"/>"}
+ICONS = {"power": "<path d=\"M12 3v8\"/><path d=\"M6.4 6.6a8 8 0 1 0 11.2 0\"/>", "minus": "<path d=\"M5 12h14\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "volume-off": "<path d=\"M11 5 6 9H3v6h3l5 4V5z\"/><path d=\"m16 9 5 6M21 9l-5 6\"/>", "movie": "<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"M7 5v14M17 5v14M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4\"/>", "moon": "<path d=\"M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z\"/>", "ball": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"m12 8 3.5 2.5-1.3 4.1H9.8L8.5 10.5z\"/><path d=\"M12 3v5M15.5 10.5 20 9M14.2 14.6l2.6 3.7M9.8 14.6l-2.6 3.7M8.5 10.5 4 9\"/>", "bed": "<path d=\"M3 18V7M3 14h18v4M21 14v-2a3 3 0 0 0-3-3h-7v5\"/><circle cx=\"7\" cy=\"11\" r=\"1.6\"/>", "refresh": "<path d=\"M20 11a8 8 0 0 0-14.5-4.5L4 8\"/><path d=\"M4 4v4h4\"/><path d=\"M4 13a8 8 0 0 0 14.5 4.5L20 16\"/><path d=\"M20 20v-4h-4\"/>", "spinner": "<path d=\"M12 3a9 9 0 1 0 9 9\"/>", "wave": "<path d=\"M3 9c3-3 6 3 9 0s6-3 9 0\"/><path d=\"M3 15c3-3 6 3 9 0s6-3 9 0\"/>", "flow": "<path d=\"M4 18c4 0 4-12 8-12s4 12 8 12\"/><path d=\"M4 12h3M17 12h3\"/>", "stop": "<rect x=\"6\" y=\"6\" width=\"12\" height=\"12\" rx=\"2\"/>"}
 
 
 POOL = concurrent.futures.ThreadPoolExecutor(6)
@@ -1483,7 +1483,7 @@ svg.ic{width:16px;height:16px;vertical-align:-3px;margin-right:4px;fill:none;str
  </div>
 </div>
 
-<div class=sec>Send to TV</div>
+<!--AMBIENT--><div class=sec>Send to TV</div>
 <div class=card>
  <div class=line><input type=url id=yt placeholder="Paste a link"><button id=ytgo>Play</button></div>
  <div class=line><input type=text id=tx placeholder="Type into a TV search box"><button id=txgo>Send</button></div>
@@ -1539,6 +1539,7 @@ svg.ic{width:16px;height:16px;vertical-align:-3px;margin-right:4px;fill:none;str
  <div class=line><span>App open, nothing pressed (hours)</span><input type=number id=i_app min=0 max=24 step=0.5></div>
  <div class=line><span>Movie paused (minutes)</span><input type=number id=i_paused min=0 max=600></div>
  <div class=line><span>No app open (minutes)</span><input type=number id=idle min=0 max=600></div>
+ <div class=line><span>Ambient scene on (minutes)</span><input type=number id=i_amb min=0 max=600></div>
  <label class=sw><span>Every installed app is in the list (needed for the line above)</span><input type=checkbox id=i_all></label>
  <label class=sw><span>Warn first: volume dips 3 minutes before</span><input type=checkbox id=i_warn></label>
  <div class=sub>Never while a movie is playing. Keys on the TV's own remote are not seen.</div>
@@ -1645,6 +1646,7 @@ function show(j){
   const pb=$('poff');pb.className='ib pw'+(on?'':wk?' go wk':' go');pb.disabled=wk;
   pb.setAttribute('aria-label',on?'Turn off':wk?'Waking':'Turn on');pb.querySelector('.t').textContent=wk?'Waking':'Turn on';
   $('onbox').hidden=!on;$('keys').hidden=!on;
+  all('#amb button[data-amb]',b=>b.classList.toggle('on',on&&b.dataset.amb===j.ambient));if(j.ambient&&$('ambb')&&document.activeElement!==$('ambb'))$('ambb').value=j.ambient_bright;
   all('.app',a=>{const n=a.dataset.a===j.app_key;a.classList.toggle('now',on&&n);
     a.classList.toggle('run',on&&(n||(j.running_keys||[]).includes(a.dataset.a)))});
   if(j.ok){if(!dragging){vol.value=j.volume;$('volnum').textContent=j.volume}mu.classList.toggle('on',!!j.muted);mu.setAttribute('aria-pressed',!!j.muted)}
@@ -1699,7 +1701,7 @@ function drawSch(){
 async function loadCfg(){
   try{const c=await (await fetch('/config')).json();
     $('c_cap').value=c.cap;$('c_night').value=c.night_cap;$('c_from').value=c.night_from;$('c_to').value=c.night_to;
-    APPK.forEach(a=>$('av_'+a).value=c.app_volume[a]??'');$('nx').checked=c.next_episode!==false;$('idle').value=c.idle_off_minutes;$('i_app').value=c.app_idle_hours;$('i_paused').value=c.paused_off_minutes;$('i_all').checked=c.apps_complete;$('i_warn').checked=c.idle_warn;rows=c.schedules;drawSch()}catch(e){}
+    APPK.forEach(a=>$('av_'+a).value=c.app_volume[a]??'');$('nx').checked=c.next_episode!==false;$('idle').value=c.idle_off_minutes;$('i_app').value=c.app_idle_hours;$('i_paused').value=c.paused_off_minutes;$('i_amb').value=c.ambient_off_minutes??120;$('i_all').checked=c.apps_complete;$('i_warn').checked=c.idle_warn;rows=c.schedules;drawSch()}catch(e){}
 }
 $('c_save').onclick=()=>{const av={};APPK.forEach(a=>{const v=$('av_'+a).value;if(v!=='')av[a]=Number(v)});
   save({cap:Number($('c_cap').value||100),night_cap:Number($('c_night').value||100),night_from:$('c_from').value,night_to:$('c_to').value,app_volume:av})};
@@ -1707,6 +1709,13 @@ $('nx').onchange=()=>save({next_episode:$('nx').checked});
 $('idle').onchange=()=>save({idle_off_minutes:Math.round(Number($('idle').value||0))});
 $('i_app').onchange=()=>save({app_idle_hours:Number($('i_app').value||0)});
 $('i_paused').onchange=()=>save({paused_off_minutes:Math.round(Number($('i_paused').value||0))});
+$('i_amb').onchange=()=>save({ambient_off_minutes:Math.round(Number($('i_amb').value||0))});
+// Ambient: a tile starts its scene in our TV app (launched if needed); Stop brings the previous app back
+all('#amb button[data-amb]',b=>b.onclick=async()=>{
+  const a=b.dataset.amb;say(a==='off'?'Stopping…':'Starting '+b.firstChild.nextSibling.textContent.trim()+'…',false,8000);
+  try{const j=await (await fetch('/ambient/'+a,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bright:Number($('ambb').value)})})).json();
+    say(j.msg,!j.ok)}catch(e){say('No answer from the phone',true)}});
+if($('ambb'))$('ambb').onchange=async()=>{try{const j=await (await fetch('/ambient/bright/'+$('ambb').value,{method:'POST'})).json();if(!j.ok)say(j.msg,true)}catch(e){}};
 $('i_all').onchange=()=>save({apps_complete:$('i_all').checked});
 $('i_warn').onchange=()=>save({idle_warn:$('i_warn').checked});
 $('s_add').onclick=()=>{if(!$('s_time').value){say('Pick a time',true);return}
@@ -1872,6 +1881,20 @@ setInterval(loadQueue,5000);loadQueue();
 """
 
 
+# Ambient tiles on the remote: only the scenes the owner picked from the Phase 6b photos (empty = no section).
+AMBIENT_TILES = []      # e.g. [("ink", "Ink", "slow ink clouds", "wave")]
+
+
+def ambient_section():
+    if not AMBIENT_TILES:
+        return ""
+    tiles = "".join(f'<button data-amb={k}><svg class=ic viewBox="0 0 24 24"><!--ic:{ic}--></svg>{html.escape(n)}<small>{html.escape(sub)}</small><span class=chip>On</span></button>'
+                    for k, n, sub, ic in AMBIENT_TILES)
+    return ('<div class=sec>Ambient</div>\n<div class=card id=amb>\n <div class="row c3 pre">' + tiles +
+            '<button data-amb=off><svg class=ic viewBox="0 0 24 24"><!--ic:stop--></svg>Stop<small>back to the app</small></button></div>\n'
+            ' <div class=line><span>Brightness</span><input type=range id=ambb min=10 max=100 step=5 value=100 aria-label="Ambient brightness"></div>\n</div>\n\n')
+
+
 def render_page():
     """The remote, with the app grid from config.json filled in."""
     listed = apps()
@@ -1881,7 +1904,8 @@ def render_page():
                      for k, (label, _) in listed.items())
     page = PAGE
     for mark, text in (("<!--APPS-GRID-->", grid), ("<!--APPS-VOLUME-->", volume), ("/*APP-KEYS*/[]", json.dumps(list(listed))),
-                       ("<!--SEARCH-->", SEARCH_HTML), ("<!--QR-->", QR_SVG), ("<!--QUEUE-URL-->", QUEUE_URL), ("/*SEARCH-JS*/", SEARCH_JS)):
+                       ("<!--SEARCH-->", SEARCH_HTML), ("<!--QR-->", QR_SVG), ("<!--QUEUE-URL-->", QUEUE_URL), ("/*SEARCH-JS*/", SEARCH_JS),
+                       ("<!--AMBIENT-->", ambient_section())):
         page = page.replace(mark, text)
     return re.sub(r"<!--ic:([a-z-]+)-->", lambda m: ICONS[m[1]], page)
 
@@ -1954,6 +1978,7 @@ def state_payload():
         return {"ok": False, "msg": "tv not on", **base}
     ok, st = seen_state()
     return {"ok": ok, **base, "app": NOW["app"], "app_key": NOW["app_key"], "running": NOW["running"], "running_keys": NOW["running_keys"],
+            "ambient": TVAPP["scene"].split("?")[0] if ambient_running() else "", "ambient_bright": round(TVAPP["bright"] * 100),
             "sleep_tv": bool(NOW["app_key"]) and not movie_ctl.CUR["id"], **(st if ok else {"msg": st})}
 
 
@@ -2019,9 +2044,10 @@ def remember(parts):
 
 # ---------- Our own TV app (Phase 6 probe): it connects to ws://<phone>:8765/tvapp and says hello ----------
 TVAPP = {"clients": 0, "last": None, "log": collections.deque(maxlen=50), "socks": [], "stats": collections.deque(maxlen=500),
-         "scene": "", "scene_since": None, "bright": 1.0, "prev_app": None, "errors": collections.deque(maxlen=20)}
+         "scene": "", "scene_since": None, "bright": 1.0, "prev_app": None, "errors": collections.deque(maxlen=20),
+         "bench": collections.deque(maxlen=200)}
 TVAPP_LOCK = threading.Lock()
-AMBIENT_SCENES = ("fluid", "field")
+AMBIENT_SCENES = ("fluid", "field", "ink", "plasma", "lava", "trails", "stars", "bench")
 
 
 def ambient_running():
@@ -2087,7 +2113,8 @@ WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 def tvapp_status():
     return {"ok": True, "connected": TVAPP["clients"], "last": TVAPP["last"], "log": list(TVAPP["log"])[-10:],
             "scene": TVAPP["scene"], "bright": TVAPP["bright"], "running": ambient_running(),
-            "stats": list(TVAPP["stats"])[-int(TVAPP.get("_want", 12)):], "errors": list(TVAPP["errors"])}
+            "stats": list(TVAPP["stats"])[-int(TVAPP.get("_want", 12)):], "errors": list(TVAPP["errors"]),
+            "bench": list(TVAPP["bench"]) if TVAPP.get("_bench") else len(TVAPP["bench"])}
 
 
 def ws_read_frame(rfile):
@@ -2225,6 +2252,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/tvapp/status":
             m = re.search(r"stats=(\d+)", self.path)
             TVAPP["_want"] = min(500, int(m.group(1))) if m else 12
+            TVAPP["_bench"] = "bench=1" in self.path
             self._json(200, tvapp_status())
         elif path == "/tvapp":
             self.tvapp_socket()
@@ -2258,6 +2286,13 @@ class Handler(BaseHTTPRequestHandler):
                 if opcode == 9:
                     with me[1]:
                         self.wfile.write(ws_frame(10, data[:100]))
+                elif opcode == 1 and data.startswith(b"bench:"):
+                    try:
+                        b = json.loads(data[6:].decode())
+                        b["t"] = round(time.time(), 1)
+                        TVAPP["bench"].append(b)
+                    except ValueError:
+                        pass
                 elif opcode == 1 and data.startswith(b"stat:"):
                     try:
                         st = json.loads(data[5:].decode())
@@ -2337,7 +2372,7 @@ class Handler(BaseHTTPRequestHandler):
                     body = json.loads(raw.decode() or "{}") if size else {}
                     q = str(body.get("q", ""))
                     bright = body.get("bright")
-                    if not re.fullmatch(r"[A-Za-z0-9=&._-]{0,200}", q) or (bright is not None and not 0 <= float(bright) <= 100):
+                    if not re.fullmatch(r"[A-Za-z0-9=&._,-]{0,200}", q) or (bright is not None and not 0 <= float(bright) <= 100):
                         raise ValueError
                 except (ValueError, TypeError, AttributeError):
                     return self._json(400, {"ok": False, "msg": "bad scene settings"})

@@ -1,0 +1,37 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>ambient</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}</style></head><body>
+<script src="common.js"></script><script src="shader-scene.js"></script>
+<script>
+// Stars. Original (ActualControl). The cheap fallback: a dim two-tone gradient that drifts over minutes, and three
+// layers of points drifting sideways at different speeds (parallax), with a slow twinkle. ?n=1500 stars per layer.
+window.SCENE_NAME = 'stars';
+try {
+  var N = Math.max(200, Math.min(20000, +(sceneParams().n || 1500))), sb, SP, GP;
+  runShader(null, { scale: 1,
+    setup: function (c) {
+      var gl = c.gl, ids = new Float32Array(N * 3); for (var i = 0; i < N * 3; i++) ids[i] = i;
+      sb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, sb); gl.bufferData(gl.ARRAY_BUFFER, ids, gl.STATIC_DRAW);
+      GP = makeProgram(c.vs, 'precision mediump float; varying vec2 v; uniform float t;\n' +
+        'void main(){ float T = t*.01; vec2 c = vec2(.5 + .4*sin(T), .2 + .15*cos(T*.7));\n' +
+        '  float d = length((v - c) * vec2(1.6, 1.));\n' +
+        '  vec3 a = vec3(.02,.04,.10), b = vec3(.07,.05,.16);\n' +
+        '  gl_FragColor = vec4(mix(b, a, smoothstep(0., .9, d)) * smoothstep(1.4, .3, d), 1.); }');
+      SP = makeProgram('attribute float a; uniform float t, n; varying float br;\n' +
+        'float h(float x){ return fract(sin(x*12.9898)*43758.5453); }\n' +
+        'void main(){ float layer = floor(a / n); float sp = .004 * (layer + 1.) * (layer + 1.);\n' +
+        '  float x = fract(h(a) + t*sp) * 2. - 1., y = h(a + .37) * 2. - 1.;\n' +
+        '  br = (.35 + .25*layer) * (.75 + .25*sin(t*(.3 + h(a+.9)) + a));\n' +
+        '  gl_Position = vec4(x, y, 0., 1.); gl_PointSize = 1. + layer; }',
+        'precision mediump float; varying float br; void main(){ gl_FragColor = vec4(vec3(.80,.86,1.) * min(br, .85), 1.); }');
+    },
+    draw: function (c, t) {
+      var gl = c.gl; gl.viewport(0, 0, c.W, c.H);
+      gl.useProgram(GP); gl.uniform1f(gl.getUniformLocation(GP, 't'), t); c.quad();
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+      gl.useProgram(SP); gl.uniform1f(gl.getUniformLocation(SP, 't'), t); gl.uniform1f(gl.getUniformLocation(SP, 'n'), N);
+      gl.bindBuffer(gl.ARRAY_BUFFER, sb); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 1, gl.FLOAT, false, 0, 0);
+      gl.drawArrays(gl.POINTS, 0, N * 3); gl.disable(gl.BLEND);
+    } });
+  window.SCENE_OPTS.n = N;
+} catch (e) { sceneError(e.message || e); }
+</script></body></html>

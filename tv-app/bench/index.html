@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>bench</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}
+canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:none}
+#lbl{position:absolute;left:24px;bottom:18px;color:#666;font:20px sans-serif}</style></head>
+<body><canvas id="g"></canvas><canvas id="c2"></canvas><div id="lbl"></div>
+<script>
+// ActualControl TV benchmark (Phase 6b, take two). Each micro-test renders for 1 s of warm-up and 10 s measured;
+// fps comes from requestAnimationFrame. "min" is the worst 1-second window, so min >= 30 means it held 30 fps for the
+// whole 10 s. Results go to the parent (the TV app), which forwards them to the phone as "bench:<json>".
+// ?only=<test name prefix>  ?hold=<seconds measured>
+(function () {
+  var P = {}; location.search.replace(/[?&]([^=&]+)=([^&]*)/g, function (_, k, v) { P[k] = decodeURIComponent(v); });
+  var HOLD = +(P.hold || 10), WARM = 1;
+  var post = function (o) { o.kind = 'bench'; try { parent.postMessage(o, '*'); } catch (e) {} };
+  var g = document.getElementById('g'), c2 = document.getElementById('c2'), lbl = document.getElementById('lbl');
+  var gl = g.getContext('webgl', { antialias: false, alpha: false, preserveDrawingBuffer: false });
+  var W = 1920, H = 1080;
+
+  function info() {
+    var r = { test: 'info', screen: screen.width + 'x' + screen.height, win: innerWidth + 'x' + innerHeight, dpr: devicePixelRatio, ua: navigator.userAgent };
+    var t2 = document.createElement('canvas'); r.webgl2 = !!t2.getContext('webgl2'); r.webgl1 = !!gl;
+    if (gl) {
+      var d = gl.getExtension('WEBGL_debug_renderer_info');
+      r.vendor = d ? gl.getParameter(d.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR);
+      r.renderer = d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+      r.version = gl.getParameter(gl.VERSION); r.glsl = gl.getParameter(gl.SHADING_LANGUAGE_VERSION);
+      r.maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE); r.maxViewport = Array.prototype.slice.call(gl.getParameter(gl.MAX_VIEWPORT_DIMS));
+      r.maxRB = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
+      var ex = gl.getSupportedExtensions() || [];
+      r.float = ex.indexOf('OES_texture_float') >= 0; r.floatLinear = ex.indexOf('OES_texture_float_linear') >= 0;
+      r.half = ex.indexOf('OES_texture_half_float') >= 0; r.halfLinear = ex.indexOf('OES_texture_half_float_linear') >= 0;
+      r.renderFloat = renderable(gl.FLOAT, 'OES_texture_float');
+      var hf = gl.getExtension('OES_texture_half_float'); r.renderHalf = hf ? renderable(hf.HALF_FLOAT_OES, null) : false;
+      r.extensions = ex.join(' ');
+    }
+    if (r.webgl2) { var g2 = t2.getContext('webgl2'); r.webgl2_cbf = !!g2.getExtension('EXT_color_buffer_float'); r.webgl2_maxSamples = g2.getParameter(g2.MAX_SAMPLES); }
+    return r;
+  }
+  function renderable(type, ext) {
+    if (ext && !gl.getExtension(ext)) return false;
+    var t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 4, 4, 0, gl.RGBA, type, null);
+    var f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    var ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(f); gl.deleteTexture(t); return ok;
+  }
+
+  // ---------- GL helpers ----------
+  function prog(vs, fs) {
+    function sh(t, s) { var o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o);
+      if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; }
+    var p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
+    gl.bindAttribLocation(p, 0, 'a'); gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); return p;
+  }
+  var tri = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, tri);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  var QVS = 'attribute vec2 a; varying vec2 v; void main(){ v = a*0.5+0.5; gl_Position = vec4(a,0.,1.); }';
+  function quad() { gl.bindBuffer(gl.ARRAY_BUFFER, tri); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+  function size(w, h, smooth) { g.width = w; g.height = h; g.style.imageRendering = smooth === false ? 'pixelated' : 'auto'; gl.viewport(0, 0, w, h); }
+  function u(p, n) { return gl.getUniformLocation(p, n); }
+
+  var NOISE = 'float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }\n' +
+    'float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);\n' +
+    ' return mix(mix(h(i),h(i+vec2(1,0)),f.x), mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x), f.y); }\n' +
+    'float fbm(vec2 p){ float s=0., a=.5; for(int i=0;i<OCT;i++){ s+=a*vn(p); p=p*2.03+vec2(1.7,9.2); a*=.5; } return s; }\n';
+
+  // ---------- tests: each returns {setup(), frame(t), done()} ----------
+  function fillTest(layers, w, h) { return { name: 'fill-' + layers + 'x-' + w + 'x' + h, setup: function () {
+      size(w, h); this.p = prog(QVS, 'precision mediump float; varying vec2 v; uniform float k; void main(){ gl_FragColor = vec4(v.x, v.y*k, 1.-k, .12); }');
+      this.k = u(this.p, 'k'); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); },
+    frame: function (t) { gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.useProgram(this.p);
+      for (var i = 0; i < layers; i++) { gl.uniform1f(this.k, (i + t * 0.0003) % 1); quad(); } },
+    done: function () { gl.disable(gl.BLEND); } }; }
+
+  function noiseTest(oct, w, h, smooth, label) { return { name: label || ('noise-' + oct + 'oct-' + w + 'x' + h), setup: function () {
+      size(w, h, smooth); this.p = prog(QVS, 'precision highp float;\n#define OCT ' + oct + '\nvarying vec2 v; uniform float t;\n' + NOISE +
+        'void main(){ vec2 p = v*vec2(6.,3.4) + t*.05; float n = fbm(p); gl_FragColor = vec4(n*.4, n*.7, n, 1.); }');
+      this.t = u(this.p, 't'); },
+    frame: function (t) { gl.useProgram(this.p); gl.uniform1f(this.t, t / 1000); quad(); }, done: function () {} }; }
+
+  function feedbackTest(passes, w, h) { return { name: 'feedback-' + passes + 'pass-' + w + 'x' + h, setup: function () {
+      size(1920, 1080); var self = this; this.w = w; this.h = h; this.tex = []; this.fb = [];
+      for (var i = 0; i < 2; i++) { var tx = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tx);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        var f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tx, 0);
+        self.tex.push(tx); self.fb.push(f); }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      this.blur = prog(QVS, 'precision mediump float; varying vec2 v; uniform sampler2D s; uniform vec2 px; uniform vec2 c;\n' +
+        'void main(){ vec4 a = texture2D(s,v+vec2(px.x,0.))+texture2D(s,v-vec2(px.x,0.))+texture2D(s,v+vec2(0.,px.y))+texture2D(s,v-vec2(0.,px.y));\n' +
+        ' vec4 o = a*.2475; float d = length((v-c)*vec2(1.78,1.)); o += vec4(.9,.5,.2,1.)*smoothstep(.04,.0,d); gl_FragColor = o; }');
+      this.show = prog(QVS, 'precision mediump float; varying vec2 v; uniform sampler2D s; void main(){ gl_FragColor = texture2D(s,v); }');
+      this.cur = 0; },
+    frame: function (t) { var b = this.blur; gl.useProgram(b); gl.uniform2f(u(b, 'px'), 1.5 / this.w, 1.5 / this.h);
+      gl.uniform2f(u(b, 'c'), .5 + .35 * Math.sin(t / 900), .5 + .35 * Math.cos(t / 1300)); gl.viewport(0, 0, this.w, this.h);
+      for (var i = 0; i < passes; i++) { gl.bindFramebuffer(gl.FRAMEBUFFER, this.fb[1 - this.cur]); gl.bindTexture(gl.TEXTURE_2D, this.tex[this.cur]); quad(); this.cur = 1 - this.cur; }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, 1920, 1080); gl.useProgram(this.show); gl.bindTexture(gl.TEXTURE_2D, this.tex[this.cur]); quad(); },
+    done: function () { for (var i = 0; i < 2; i++) { gl.deleteTexture(this.tex[i]); gl.deleteFramebuffer(this.fb[i]); } } }; }
+
+  function pointsTest(n) { return { name: 'points-' + (n / 1000) + 'k', setup: function () {
+      size(1920, 1080); var ids = new Float32Array(n); for (var i = 0; i < n; i++) ids[i] = i;
+      this.b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.b); gl.bufferData(gl.ARRAY_BUFFER, ids, gl.STATIC_DRAW);
+      this.p = prog('attribute float a; uniform float t; varying float k;\n' +
+        'float h(float x){ return fract(sin(x*12.9898)*43758.5453); }\n' +
+        'void main(){ vec2 b = vec2(h(a), h(a+.37))*2.-1.; vec2 d = vec2(sin(t*.3+a*.01), cos(t*.23+a*.013))*.05;\n' +
+        ' k = h(a+.71); gl_Position = vec4(fract((b+d)*.5+.5)*2.-1., 0., 1.); gl_PointSize = 2.; }',
+        'precision mediump float; varying float k; void main(){ gl_FragColor = vec4(.4+.6*k, .7, 1., .6); }');
+      this.t = u(this.p, 't'); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); },
+    frame: function (t) { gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.useProgram(this.p); gl.uniform1f(this.t, t / 1000);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.b); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 1, gl.FLOAT, false, 0, 0); gl.drawArrays(gl.POINTS, 0, n); },
+    done: function () { gl.disable(gl.BLEND); gl.deleteBuffer(this.b); } }; }
+
+  function arcsTest(n) { return { name: 'canvas2d-arcs-' + (n / 1000) + 'k', canvas2d: true, setup: function () {
+      c2.width = 1920; c2.height = 1080; this.x = c2.getContext('2d'); this.s = new Float32Array(n * 4);
+      for (var i = 0; i < n; i++) { this.s[i * 4] = Math.random() * 1920; this.s[i * 4 + 1] = Math.random() * 1080; this.s[i * 4 + 2] = Math.random() - .5; this.s[i * 4 + 3] = Math.random() - .5; } },
+    frame: function () { var x = this.x, s = this.s; x.fillStyle = '#000'; x.fillRect(0, 0, 1920, 1080); x.fillStyle = 'rgba(120,200,255,.7)';
+      for (var i = 0; i < n; i++) { var j = i * 4; s[j] = (s[j] + s[j + 2] + 1920) % 1920; s[j + 1] = (s[j + 1] + s[j + 3] + 1080) % 1080;
+        x.beginPath(); x.arc(s[j], s[j + 1], 2, 0, 6.283); x.fill(); } },
+    done: function () {} }; }
+
+  var tests = [];
+  [1, 2, 4, 8].forEach(function (l) { tests.push(fillTest(l, 1920, 1080)); tests.push(fillTest(l, 960, 540)); });
+  [1, 2, 4, 8].forEach(function (o) { tests.push(noiseTest(o, 1920, 1080)); tests.push(noiseTest(o, 960, 540)); });
+  [1, 2, 4].forEach(function (p) { tests.push(feedbackTest(p, 960, 540)); });
+  [10000, 50000, 200000].forEach(function (n) { tests.push(pointsTest(n)); });
+  [1000, 5000, 20000].forEach(function (n) { tests.push(arcsTest(n)); });
+  tests.push(noiseTest(4, 960, 540, true, 'upscale-smooth-960x540'));
+  tests.push(noiseTest(4, 960, 540, false, 'upscale-pixelated-960x540'));
+  if (P.only) tests = tests.filter(function (t) { return P.only.split(',').some(function (o) { return t.name.indexOf(o) === 0; }); });
+
+  var I = 0;
+  post(info());
+  function next() {
+    if (I >= tests.length) { lbl.textContent = 'bench done'; post({ test: 'done', count: tests.length }); return; }
+    var T = tests[I++]; lbl.textContent = T.name;
+    g.style.display = T.canvas2d ? 'none' : 'block'; c2.style.display = T.canvas2d ? 'block' : 'none';
+    try { T.setup(); } catch (e) { post({ test: T.name, error: String(e.message || e).slice(0, 300) }); return setTimeout(next, 100); }
+    post({ test: T.name, phase: 'start' });
+    var t0 = performance.now(), frames = [], busy = 0;
+    function loop(now) {
+      var a = performance.now();
+      try { T.frame(now); } catch (e) { post({ test: T.name, error: String(e.message || e).slice(0, 300) }); T.done(); return setTimeout(next, 100); }
+      var el = (now - t0) / 1000;
+      if (el >= WARM) { frames.push(now); busy += performance.now() - a; }
+      if (el < WARM + HOLD) return requestAnimationFrame(loop);
+      T.done();
+      var secs = [], worst = 0;
+      for (var s = 0; s < HOLD; s++) secs.push(0);
+      for (var i = 0; i < frames.length; i++) { var k = Math.floor((frames[i] - t0) / 1000 - WARM); if (k >= 0 && k < HOLD) secs[k]++;
+        if (i) worst = Math.max(worst, frames[i] - frames[i - 1]); }
+      var span = (frames[frames.length - 1] - frames[0]) / 1000;
+      post({ test: T.name, fps: Math.round((frames.length - 1) / span * 10) / 10, min: Math.min.apply(null, secs), max: Math.max.apply(null, secs),
+             busy: Math.round(busy / (span * 1000) * 1000) / 10, worst: Math.round(worst) });
+      setTimeout(next, 300);
+    }
+    requestAnimationFrame(loop);
+  }
+  setTimeout(next, 500);
+})();
+</script></body></html>

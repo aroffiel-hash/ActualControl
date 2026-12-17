@@ -39,4 +39,6 @@ docs/photos/*
 !docs/photos/*.jpg
 !docs/photos/*.png
 !docs/photos/README.md
+!docs/photos/ambient/
+!docs/photos/music/
 docs/photos/_raw/

@@ -1,0 +1,33 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>ambient</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}</style></head><body>
+<script src="common.js"></script><script src="shader-scene.js"></script>
+<script>
+// Ink / aurora. Original (ActualControl). Domain-warped fbm, two levels of warp: f(p + 4 q), q = fbm(p + 4 r),
+// r = fbm(p). Four fixed colours, black floor, slow time (a feature drifts across the screen in about a minute).
+// ?oct=3 octaves, ?scale=0.25 (the TV budget: 46.9 fps; see docs/tv-bench.md)
+window.SCENE_NAME = 'ink';
+try {
+  var OCT = Math.max(1, Math.min(8, +(sceneParams().oct || 3)));
+  runShader('precision highp float;\n#define OCT ' + OCT + '\n' +
+  'varying vec2 v; uniform float t; uniform vec2 res;\n' +
+  'float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }\n' +
+  'float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);\n' +
+  '  return mix(mix(h(i),h(i+vec2(1,0)),f.x), mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x), f.y); }\n' +
+  'const mat2 R = mat2(.8,.6,-.6,.8);\n' +
+  'float fbm(vec2 p){ float s=0., a=.5; for(int i=0;i<OCT;i++){ s+=a*vn(p); p=R*p*2.02; a*=.5; } return s; }\n' +
+  'void main(){\n' +
+  '  vec2 p = (v - .5) * vec2(res.x/res.y, 1.) * 1.4;\n' +
+  '  float T = t * .018;\n' +
+  '  vec2 r = vec2(fbm(p + vec2(0., T)), fbm(p + vec2(5.2, 1.3) - T));\n' +
+  '  vec2 q = vec2(fbm(p + 4.*r + vec2(1.7, 9.2) + .7*T), fbm(p + 4.*r + vec2(8.3, 2.8) - .5*T));\n' +
+  '  float f = fbm(p + 4.*q);\n' +
+  '  vec3 c0 = vec3(0.), c1 = vec3(.043,.165,.235), c2 = vec3(.12,.48,.55), c3 = vec3(.75,.86,.97);\n' +
+  '  vec3 col = mix(c0, c1, smoothstep(.25, .55, f));\n' +
+  '  col = mix(col, c2, smoothstep(.45, .9, length(q)) * smoothstep(.35, .7, f));\n' +
+  '  col = mix(col, c3, .35 * smoothstep(.72, .95, f) * smoothstep(.5, 1., r.x));\n' +
+  '  col *= smoothstep(.18, .35, f);\n' +              // dark areas go fully black
+  '  gl_FragColor = vec4(min(col, vec3(.85)), 1.);\n' +
+  '}', { scale: 0.25 });
+  window.SCENE_OPTS.oct = OCT;
+} catch (e) { sceneError(e.message || e); }
+</script></body></html>
