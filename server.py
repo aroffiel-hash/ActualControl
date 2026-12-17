@@ -1027,11 +1027,31 @@ def switch_target(front):
     return first
 
 
+BASE_APP = "TvRmtBase1.Base"      # our own black-screen app (tv-app/): swallows keys, leaves MENU to the TV
+
+
+def close_menu_by_switching():
+    """Settings closes when another app comes to the front. Our own app is the quiet way to do it: black screen,
+    no sound, no profile picker, nothing that reacts to keys. The TV's REST status never calls it "visible", so its
+    own WebSocket hello (a fresh page load on every launch) is the proof that it is up. Falls back to another
+    streaming app if it does not say hello (not installed: Developer mode off, TV reset)."""
+    since = time.time()
+    tv.app(BASE_APP)
+    for _ in range(16):
+        time.sleep(0.5)
+        if TVAPP["last"] and TVAPP["last"]["t"] >= since - 0.5:
+            time.sleep(1.5)         # it has to settle before it takes keys
+            return True
+    note("base_app_missing")
+    return False
+
+
 def menu_close(key):
     """Close the menu and bring `key` back. From Gallery, launching it is already a switch; otherwise
     another app has to be launched first, the only Home-free way found to close Settings."""
     if key and not OVER_GALLERY:
-        open_and_wait(apps()[switch_target(key)][1])
+        if not close_menu_by_switching():
+            open_and_wait(apps()[switch_target(key)][1])
     return settle(key)
 
 
@@ -1084,7 +1104,8 @@ def set_sound(name, restart_movie=True):
         if key:
             closed, why = menu_close(key)
         else:       # a movie: any other app closes Settings, then the movie starts again where it was
-            closed, why = open_and_wait(apps()["netflix"][1]), "the other app did not open"
+            closed = close_menu_by_switching() or open_and_wait(apps()["netflix"][1])
+            why = "the other app did not open"
             if closed and restart_movie:
                 closed, why = movie_ctl.play(movie["id"], movie["sub"], movie["pos"])
                 if closed and movie["state"] == "PAUSED_PLAYBACK":
@@ -1555,12 +1576,15 @@ async function send(url,quiet){
       return j;}catch(e){say('Server offline',true);offline()}
   finally{if(slow)busy=false}
 }
+const changesSound=b=>b.dataset.p.startsWith('/sound/')||b.dataset.snd==='1';   // set from each preset's dry run
 all('button[data-p],button[data-k],button[data-a]',b=>{
   const url=b.dataset.p||(b.dataset.k?'/key/'+b.dataset.k:'/app/'+b.dataset.a);
   if(!b.dataset.k){  // presets, apps, power...: act on tap release, never on the start of a scroll
     b.addEventListener('click',e=>{e.preventDefault();
       if(url==='/power/off'&&!confirm('Turn the TV off?'))return;
       if(url==='/preset/goodnight'&&!confirm('Lower volume and turn the TV off?'))return;
+      const tvTimer=/^[/]sleep[/](30|60|0)$/.test(url)&&!playing;      // the TV's own timer is set through its menu too
+      if(tvPower==='on'&&((changesSound(b)&&(playing||lastApp))||(tvTimer&&lastApp)))say("Pauses what\u2019s playing for ~10 s",false,10000);
       navigator.vibrate&&navigator.vibrate(12);send(url,false)});
     return;
   }
@@ -1601,14 +1625,14 @@ function sendTouches(){if(!touches.length)return;const body=JSON.stringify(touch
   pad.addEventListener('pointerup',up);pad.addEventListener('pointercancel',up);
 })();
 
-const mu=$('mu'),gd=$('gd'),vol=$('vol');let dragging=false,tvPower='',playing=false;
+const mu=$('mu'),gd=$('gd'),vol=$('vol');let dragging=false,tvPower='',playing=false,lastApp='';
 const clockOf=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
 async function poll(){
   try{show(await (await fetch('/state')).json())}catch(e){offline()}
 }
 const offline=()=>{$('pwr').textContent='Server offline';$('dot').className='dot';$('h_srv').className='dot bad';$('h_tv').className='dot';$('h_mac').className='dot'};
 function show(j){
-  tvPower=j.power;const on=j.power==='on';
+  tvPower=j.power;lastApp=j.app_key||'';const on=j.power==='on';
   $('dot').className='dot '+(j.power||'');
   $('h_srv').className='dot on';$('h_tv').className='dot '+(on?'on':j.power==='standby'?'standby':'bad');$('h_mac').className='dot '+(j.mac?'on':'bad');
   $('reach').textContent=j.reach?'phone reachable since '+j.reach+(j.reach_gap?' (lost '+j.reach_gap+' s)':''):'';
@@ -1690,6 +1714,7 @@ const WORD={'sound adaptive':'Adaptable','sound standard':'Estándar','sound amp
  'picture natural':'Natural','picture dynamic':'Dinámico','mute on':'muted','mute off':'','power off':'TV off'};
 all('.pre button[data-n]',async b=>{
   try{const j=await (await fetch(b.dataset.p+'?dry=1',{method:'POST'})).json();
+    if(j.msg.some(x=>x.startsWith('sound ')&&!x.includes('(skipped')))b.dataset.snd='1';
     const pick=['picture ','volume ','power off','sound '],words=[];   // the two things that matter most
     for(const p of pick){const s=j.msg.find(x=>x.startsWith(p)&&!x.includes('(skipped'));if(!s)continue;
       const w=s.startsWith('volume ')?s.slice(7):WORD[s]||s;if(!words.includes(w))words.push(w)}
