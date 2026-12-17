@@ -2510,6 +2510,32 @@ if not CONFIG.get("screen"):
         CONFIG["screen"] = {"ambient": [], "visualizers": []}
 
 
+def merge_new_default_tiles():
+    """A tile added to screen.default.json after config.json was first filled is appended once. Its id is remembered
+    in "screen_defaults_seen", so a tile the owner removes later is not put back."""
+    try:
+        with open(os.path.join(HERE, "screen.default.json")) as f:
+            dflt = json.load(f)
+    except (OSError, ValueError):
+        return
+    sc = CONFIG.setdefault("screen", {"ambient": [], "visualizers": []})
+    seen = CONFIG.get("screen_defaults_seen")
+    if seen is None:                                     # first run with this rule: everything there now counts as seen
+        seen = [x.get("scene") for x in sc.get("ambient", [])] + [x.get("vis") for x in sc.get("visualizers", [])]
+    changed = False
+    for kind, key in (("ambient", "scene"), ("visualizers", "vis")):
+        for x in dflt.get(kind, []):
+            if x.get(key) not in seen:
+                sc.setdefault(kind, []).append(x); seen.append(x.get(key)); changed = True
+    if changed or "screen_defaults_seen" not in CONFIG:
+        CONFIG["screen_defaults_seen"] = seen
+        with open(CONFIG_FILE, "w") as f:
+            json.dump(CONFIG, f)
+
+
+merge_new_default_tiles()
+
+
 def screen_tiles():
     sc = CONFIG.get("screen") or {}
     return {"ambient": [x for x in sc.get("ambient", []) if x.get("scene") in AMBIENT_SCENES and x.get("name")],

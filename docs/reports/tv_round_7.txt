@@ -1,0 +1,229 @@
+ActualControl - TV round 7: Winamp AVS presets on the TV (webvs)
+Date: 2026-12-17. TV muted the whole time (volume 10, mute on). App version 1.0.29. Same track as round 6.
+
+SUMMARY
+- 525 of the owner's 526 .avs files convert to webvs JSON; 1 is damaged.
+- webvs (MIT, a WebGL AVS player) is vendored and runs on the TV with our analyser.
+- 10 presets are kept: they hold >= 24 fps on the panel for the full 15 s and draw what they should.
+  They are on the remote as one "AVS" visualizer chip with its own preset list, thumbnails and
+  in-rotation ticks, like the other visualizers.
+- Correction to round 6: I had estimated 86 presets would run as-is and 165 with Movement and Blur.
+  Those numbers came from my own quick parser. The converter reads nested effect lists and the older
+  0.1 format properly. The real numbers are 21 and 80.
+
+1. CONVERSION (avs-file-decoder 3.0.0-alpha, MIT, run with Node at build time; output in the scratchpad only)
+   Files: 526 (390 in format 0.2, 136 in the older 0.1).
+   Converted: 525.
+   Failed: 1. "justin - laser light" is a damaged 435-byte file; the converter loops on it forever and is
+           killed after 20 s.
+   Converter bug fixed in our build copy: format-0.1 scripts asked for a reader named "256CodePFBI", but the
+     readers are named "LegacyCodePFBI". That one rename took the converter from 463 to 525 files.
+
+   Can webvs draw every effect a preset uses?
+   (Comments, Custom BPM and disabled effects are set aside. Set Render Mode is folded into the scopes after it.)
+
+   webvs as shipped: 21 yes; 501 need an effect webvs lacks; 3 need a picture file that isn't in the folder.
+     Presets needing each missing effect: Movement 338, Blur 267, Bump 112, Roto Blitter 104, Water 99,
+     Simple 86, Colorfade 75, Fast Brightness 66, Blitter Feedback 53, Text 39, Brightness 38,
+     Starfield 34, Color Modifier 34, Interleave 20, Dynamic Distance Modifier 20, Dynamic Shift 18,
+     Ring 15, Oscilloscope Star 15, plus plugins: FyrewurX 14, Multiplier 11, MultiFilter 4.
+     Missing effect when it is the only one: Movement 25, Blur 13, Water 6, Bump 5, Fast Brightness 3, ...
+
+   With Movement and Blur added (step 4): 80 yes; 441 need another effect; 4 need a missing picture.
+     Missing effect when it is the only one: Fast Brightness 26, Bump 22, Water 19, Color Modifier 15,
+     Brightness 14, Colorfade 14, Blitter Feedback 13, Roto Blitter 11, Dot Fountain 5, Simple 5, ...
+     So the next three effects to add (Fast Brightness, Bump, Water) would bring in about 67 more.
+
+   Missing picture files (not in the folder or in webvs's pack): 50% Off.bmp, AVS PAK 2 Img 1.bmp,
+     AVS PAK2 Img 2.bmp, Stars stars stars.bmp, VF Img14.bmp, nullsoft1bit.bmp.
+
+   Plugins (.ape): AddBorder, colormap, convolution, fyrewurx, multifilter, texer, texer2.
+     These are Windows DLLs and cannot run on the TV.
+     webvs has its own versions of Color Map, Convolution, Texer II and Channel Shift, so presets that
+     need those still work.
+     FyrewurX, Multiplier, MultiFilter, Color Reduction and Add Borders are unsupported, documented in
+     tv-app/scenes/LICENSES.md.
+
+   Textures: the folder's 16 .bmp files.
+     5 are webvs's own avsres_* pack, which ships in music/avs/res/ with webvs.
+     The other 11 are used only by presets that still need a missing effect, so none ships this round.
+     tools/avs_build.py copies a texture in automatically once a preset that uses it becomes playable.
+
+2. WEBVS ON THE TV
+   Vendored: webvs 3.0.0 prebuilt bundle from npm (MIT, Azeem Arshad), in tv-app/scenes/music/avs/,
+     with its LICENSE and the converter's LICENSE.
+
+   Our analyser instead of webvs's <audio> hookup. That hookup reads silence on this TV; see round 5.
+     - The engine's analyser arrays feed a small adapter:
+       spectrum = 256 bins, averaging our 1024 four at a time; waveform = 512 samples; beat = our beat flag.
+     - webvs draws on its own canvas, inside our frame loop: it is given a requestAnimationFrame that
+       only stores its callback. So the fps the engine reports is the real AVS rate.
+
+   TV-specific fixes: none were needed.
+     webvs uses WebGL1 only and no extensions, and the TV ran it unchanged.
+
+   Fixes made to get the presets running (on the Mac and the TV alike). Each is noted in
+   music/avs/PATCHES.md (webvs) or in tools/avs_build.py (preset conversion).
+     a. Schema mapping (build time).
+        The converter's 2023 format is newer than what webvs 3.0.0 (2018) reads. Mapped:
+        - effect names: ConvolutionFilter -> Convolution, TexerII -> Texer, GlobalVariables -> GlobalVar;
+        - SuperScope audioChannel/audioSource -> channel/source;
+        - Color Map blendMode -> output;
+        - Channel Shift mode -> channel;
+        - Picture file -> src;
+        - Dynamic Movement perPoint -> perPixel;
+        - blend spellings: 50/50 -> AVERAGE, SUB_* -> SUBTRACTIVE*.
+          Every-other-line, every-other-pixel, XOR and MINIMUM have no webvs equivalent and are drawn
+          with the nearest blend; listed per preset in the build report.
+     b. Script clean-up (build time). AVS accepts things webvs's parser does not:
+        - comments, empty statements, "3." numbers, spaces after "(", and "£ text" comment lines;
+        - also removed: non-text entries the converter leaves beside the script.
+     c. webvs patches:
+        - getspec() added;
+        - exp() and sign() added;
+        - generated shader names no longer contain "__".
+          GLSL reserves "__"; the Mac refused those shaders. I did not test whether the TV would.
+     d. A fresh webvs instance per preset.
+        With one shared instance, a preset that saves a buffer left a dead buffer behind
+        ("Unknown texture 'buffer40'"), and every later preset failed on the TV.
+     e. The engine starts its frame loop before the first visualizer, so a preset that fails at startup
+        cannot freeze the page. A failing AVS preset is reported once and shows black.
+   Measuring note: a preset that draws nothing reads 400-490 fps. With nothing to draw, the TV runs frame
+     callbacks far faster than 60 a second. Those rows are treated as failures, not as fast.
+
+3/4. FPS ON THE PANEL (15 s each, after a seek to 30 s, same track; JS busy = share of each frame in JS;
+     passes = full-screen passes; layers = scopes/texers/particles drawn)
+     batch 1 = the 21 that webvs can draw as shipped; batch 2 = the 59 added by Movement and Blur.
+     Movement became webvs Dynamic Movement, run per pixel (the converter gives its script).
+     Blur became a 3x3 Convolution (light 3/4, medium 1/2, heavy 0 centre weight).
+     Both are build-time translations; webvs itself is unchanged.
+
+batch preset                                            fps    min busy% passes layers  verdict
+1     A duck on the dancefloor                          5.2    5.1  90.3      4      2  too heavy
+1     fUk - cube                                        7.8    7.2  92.5      2     28  too heavy
+1     fÜk - cube                                       9.4    8.2  92.9      2     28  too heavy
+1     justin - sexyfast                                37.4   36.2  85.7      1      1  KEPT
+1     justin - spiro                                   55.3   51.3  41.7      1      1  KEPT
+1     justin-new2                                      56.1   55.6  26.8      1      1  KEPT
+1     lone - Shaggadelic Baby                          59.2   57.8  19.2      1      6  runs, renders wrong (black)
+1     S_KuPeRS - ...hidden track...                       -      -     -      2      0  FAILS  shader: ';' syntax error (webvs GLSL output)
+1     S_KuPeRS - hidden track                             -      -     -      2      0  FAILS  shader: ';' syntax error
+1     S_KuPeRS - Texering 002                          49.5   46.4  53.7      2      5  runs, renders wrong (flat red)
+1     Tuggummi - Odour Control                            -      -     -      9      1  FAILS  shader: pow() int/float overload
+1     Tuggummi - Pina Colada                           52.6   52.1  26.7      3      6  runs, renders wrong (black)
+1     UnConeD - Butterfly Caught                          -      -     -      4     15  FAILS  script: assign() not in webvs
+1     UnConeD - Daedalus                               16.8   15.8  89.4      7     10  too heavy
+1     UnConeD - Don't Trip and Drive                      -      -     -      2     72  FAILS  script: getkbmouse() (mouse input)
+1     UnConeD - Goldie                                    -      -     -      7     35  FAILS  webvs: scope point count went negative
+1     UnConeD - Mister Santa                              -      -     -      5     24  FAILS  shader: pow() int/float overload
+1     UnConeD - Seismogrid                             19.6      -     -      0      6  too heavy
+1     UnConeD - Silk Strings                            7.1      -     -      5     19  too heavy
+1     UnConeD - Tokyo Bullet                              -      -     -      0     53  FAILS  script: parse error (webvs grammar)
+1     Waves                                            24.2   23.4  82.4      4      2  too heavy
+2     amphirion - Ex Deux Mechanica                     2.8    2.8  96.3     13      4  too heavy
+2     Anothr scope in the wall                         15.2   14.9  88.7      5      5  too heavy
+2     Degnic - Fury (extreme remix) by fsk                -      -     -      7      0  FAILS  shader: ';' syntax error
+2     Degnic - Retrowall (Yathosh                         -      -     -      8      2  FAILS  shader: pow() overload
+2     Degnic - Retrowall (Yathosho's Supermicrocosm)      -      -     -      8      2  FAILS  shader: pow() overload
+2     duo - alienated                                  29.1     29  84.8      7      3  runs, renders wrong (screen fills white)
+2     duo - Alienated (evilrice trinity tron remix)     4.7    4.7  94.9     11      3  too heavy
+2     EL-VIS - Molecules (S_KuPeR                         -      -     -      7     11  FAILS  shader: assign() to a uniform
+2     EL-VIS - Molecules (S_KuPeRS Remix)                 -      -     -      7     11  FAILS  shader: assign() to a uniform
+2     el-vis - spindle                                    -      -     -      2      6  FAILS  script: assign()
+2     elvis_real3d_beatspiral                          37.3   34.3  79.3      3      1  KEPT
+2     elvis_real3d_freefall                            24.9   22.9  87.8      3      8  too heavy
+2     elvis_real3d_negative                            23.4     23  83.5      2      2  too heavy
+2     elvis_real3d_sentinel                             8.2    7.6  91.0      3     10  too heavy
+2     elvis_real3d_sunflowers                          10.1    9.5  92.0      3     20  too heavy
+2     elvis_real3d_superspiro                          45.7   45.5  76.8      2      1  runs, renders wrong (screen fills white)
+2     elvis_real3d_zeroG                               14.6   14.2  92.5      3     12  too heavy
+2     fUk - afterburner remix                             -      -     -      7     20  FAILS  script: loop() not in webvs
+2     fUk - ice cube                                   18.1   17.8  87.3      4      5  too heavy
+2     fÜk - afterburner remix                            -      -     -      7     20  FAILS  script: loop() not in webvs
+2     fÜk - ice cube                                  20.3   19.7  90.3      4      5  too heavy
+2     if 60s were 90s                                   2.8    2.7   2.7      8      3  too heavy
+2     Justin - groove                                  58.0   57.9  62.2      2      1  KEPT
+2     Justin - groove 2                                   -      -     -      1      1  FAILS  webvs: scope point count went negative
+2     justin - scope 3d ring thing                     57.5   56.9  62.4      2      1  KEPT
+2     justin - superscope neatness                     43.6   43.4  81.2      3      2  KEPT
+2     mig - Dissolvo                                   24.4   22.9  19.2     14      4  too heavy
+2     mig - Downgrooves - Colors In The Groovular      21.9   21.8  15.5     16      9  too heavy
+2     mig - Fizzypop - Fuzzy Vapors                     6.0    5.7   5.3     10      4  too heavy
+2     mig - Flipper - Propellorheads                   19.1   18.8  87.5      9     16  too heavy
+2     mig - Hayez - Peacock                            23.1   22.9  86.8     13      7  too heavy
+2     mig - Inner Sanctum - Stadium Lighting           20.9   20.9  17.2     16     15  too heavy
+2     mig - Petallurgy X                               21.2   21.2  22.8     15      4  too heavy
+2     mig - smokeflowers                               32.4   30.9  19.2     10      7  runs, renders wrong (black)
+2     mig - Spirostar - Negster.                       26.4   24.9  79.7     10      4  KEPT
+2     mig - Twirst - Stable                            25.2     25  21.6     12      3  runs, renders wrong (screen fills white)
+2     mig-new4                                         29.6     29  78.5      9      1  KEPT
+2     Neon                                                -      -     -      5      2  FAILS  script: getkbmouse()
+2     Nic01 - Rototronik                               21.1   20.9  87.9      1      2  too heavy
+2     nixa - smell of music (skup                         -      -     -      9     11  FAILS  shader: getosc() with computed arguments
+2     nixa - smell of music (skupers remix)               -      -     -      9     11  FAILS  shader: getosc() with computed arguments
+2     p-k - bumpy                                      12.5   12.5   6.0      7      1  too heavy
+2     Pinkish cells                                    24.1   22.5  83.4      6      2  too heavy
+2     Planes                                           22.5   22.3  84.6      8      2  too heavy
+2     S_KuPeRS - Hexual Healing                        18.8   18.7  88.8      7      7  too heavy
+2     s_kupers - the revenge of mt. doom                3.8    3.8  93.3      2     40  too heavy
+2     shroom                                            2.8    2.8   2.5      9      3  too heavy
+2     smooth operator                                   2.7    2.7  97.2      8      2  too heavy
+2     Threesome                                        24.9   24.5  85.7      7      2  KEPT
+2     Tuggummi - Let me out!                              -      -     -      9     14  FAILS  script: plain-text line ('Vector distances')
+2     Tuggummi - Multiple Orgasms                         -      -     -      7      4  FAILS  shader: pow() overload
+2     Tuggummi - Shiny metal curves                    23.4   23.3  81.4      8      1  too heavy
+2     Tuggummi - Worm-O-Rama (Raz                         -      -     -      8     21  FAILS  shader: assign() to a uniform
+2     Tuggummi - Worm-O-Rama (Raz Remix)                  -      -     -      8     21  FAILS  shader: assign() to a uniform
+2     UnConeD -  Zero-G Maze                            5.5    5.4  94.1      3      3  too heavy
+2     UnConeD - Speeder 3K                                -      -     -      6     18  FAILS  shader: pow() overload
+2     yathosho - fabric (skupers                          -      -     -      8      1  FAILS  shader: ';' syntax error
+2     yathosho - fabric (skupers remix)                   -      -     -      8      1  FAILS  shader: ';' syntax error
+2     Yathosho - SKOGSKLOCKA(TM)                          -      -     -      3      1  FAILS  shader: % on integers (GLSL ES 1.0)
+
+Totals: 80 tried on the panel. KEPT 10, runs but renders wrong 7, too heavy (< 24 fps at some point) 35, fails in webvs 28.
+
+   Kept, steady >= 24 fps and drawing what they should (photos in docs/photos/music/r7_avs_*.jpg):
+     elvis_real3d_beatspiral 37.3, Justin - groove 58.0, justin - scope 3d ring thing 57.5,
+     justin - sexyfast 37.4, justin - spiro 55.3, justin - superscope neatness 43.6, justin-new2 56.1,
+     mig - Spirostar - Negster. 26.4, mig-new4 29.6, Threesome 24.9.
+
+   Runs >= 24 fps but renders wrong on the panel, so not shipped:
+     duo - alienated, elvis_real3d_superspiro and mig - Twirst - Stable fill the screen white;
+     Shaggadelic Baby, smokeflowers and Pina Colada stay black (the last two black on the Mac too);
+     Texering 002 is flat red.
+     Most likely causes: a blend mode drawn with its nearest stand-in, or effect-list buffer handling.
+     Not investigated this round.
+
+   Why the heavy ones are heavy:
+     - Most are 80-97% JS busy. Their scopes' per-point scripts run in JavaScript, once per point, every
+       frame (e.g. Silk Strings asks for about 1600 points).
+     - A group of mig presets and three others are GPU-bound instead (JS busy 2-23%):
+       mig - Dissolvo, Downgrooves, Fizzypop, Inner Sanctum, Petallurgy X; p-k - bumpy; shroom; if 60s were 90s.
+       Their translated Movement runs per pixel at 960x540.
+       Next-round lever: run Movement on a 32x24 grid instead (AVS's own Movement is a fixed map), and
+       render AVS at 640x360.
+
+5. ON THE REMOTE
+   - A new "AVS" visualizer chip opens a scrollable list of the 10 kept presets: panel-photo thumbnails
+     and "in rotation" ticks, default on, the same as the other visualizers.
+   - Auto-rotate and the beat change include them.
+   - Screenshot: docs/photos/screen/6_page_avs_list.jpg.
+   - Justin - groove playing on the TV at 54 fps when the screenshot was taken.
+   - New tiles reach an existing config:
+     - server.py appends a tile that is new in screen.default.json, once;
+     - it remembers it in "screen_defaults_seen", so a tile the owner removes is not put back.
+
+6. FILES
+   tv-app/scenes/music/avs/: webvs.min.js, LICENSE, LICENSE.avs-file-decoder, PATCHES.md,
+     index.json (the 10), presets/*.json, res/*.bmp (webvs pack).
+   tv-app/scenes/music/avs.js: the module.
+   tools/avs_build.py: .avs JSON -> webvs presets + report.
+   tools/avs_passes.py: pass counter.
+   tools/probe_music.py: safe photo names.
+   The converted JSON of all 525 and the per-preset build reports stay in the scratchpad, as asked.
+   To rebuild: convert with avs-file-decoder (Node), then run tools/avs_build.py with --allow Movement,Blur.
+
+STILL OPEN
+- Reference screenshots for Milkdrop and Alchemy: ~/Downloads/dot_plane/ still has only the six .avs files.
+- Phone Music folder: termux-setup-storage not yet granted.
+- Fluid tile: no decision yet.

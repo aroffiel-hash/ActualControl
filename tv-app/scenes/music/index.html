@@ -10,7 +10,7 @@
 // The visualizer modules come from scenes/manifest.json (one file each), written in during parsing so they run in order
 // before the engine picks one. If the manifest cannot be read, the built-in list below is used.
 (function () {
-  var files = ['music/engine.js', 'music/feedback.js', 'music/milkdrop.js', 'music/alchemy.js', 'music/dotplane.js', 'music/bars.js', 'music/battery.js', 'music/ambience.js'];
+  var files = ['music/engine.js', 'music/feedback.js', 'music/milkdrop.js', 'music/alchemy.js', 'music/dotplane.js', 'music/bars.js', 'music/battery.js', 'music/ambience.js', 'music/avs/webvs.min.js', 'music/avs.js'];
   try {
     var x = new XMLHttpRequest(); x.open('GET', 'manifest.json', false); x.send();
     var m = JSON.parse(x.responseText).music, v = m.visualizers;

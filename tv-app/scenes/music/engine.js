@@ -141,6 +141,7 @@
   var A = { bands: new Float32Array(32), spec128: new Float32Array(128), wave: new Float32Array(512), bass: 1, mid: 1, treb: 1,
             bass_att: 1, mid_att: 1, treb_att: 1, level: 0, beat: false, sinceBeat: 99, t: 0, frame: 0 };
   window.AUDIO = A;
+  A.fft = freq; A.raw = wave;           // the analyser's own arrays (1024 bins 0..255, 2048 samples -1..1), for webvs (AVS)
   var avg = { bass: 0.01, mid: 0.01, treb: 0.01 }, bassLong = 0.01, lastBeat = 0, bins = an.frequencyBinCount, hz = AC.sampleRate / an.fftSize;
   function edges(n, lo, hi) { var e = []; for (var i = 0; i <= n; i++) e.push(Math.max(1, Math.round(lo * Math.pow(hi / lo, i / n) / hz))); return e; }
   var E32 = edges(32, 30, 16000), E128 = edges(128, 30, 16000);
@@ -231,6 +232,7 @@
     presetName: function () { var m = VIS.mods[VIS.cur]; return m && m.presets ? m.presets[VIS.preset].name : ''; },
     use: function (name, preset) {
       var m = VIS.mods[name]; if (!m) return;
+      var was = VIS.mods[VIS.cur]; if (was && was !== m && was.leave) was.leave();     // AVS draws on its own canvas
       if (!m.ready) { G.resize(Math.round(1920 * m.scale), Math.round(1080 * m.scale)); m.init(G); m.ready = true; }   // ready only once init worked
       G.resize(Math.round(1920 * m.scale), Math.round(1080 * m.scale));
       VIS.cur = name; VIS.preset = Math.max(0, Math.min((m.presets || [0]).length - 1, preset | 0));
@@ -313,8 +315,8 @@
   window.SCENE_NAME = 'music';
   window.addEventListener('load', function () {
     var q = sceneParams();
-    VIS.use(q.vis && VIS.mods[q.vis] ? q.vis : VIS.order[0], +(q.preset || 0));
-    requestAnimationFrame(frame);
+    requestAnimationFrame(frame);                     // first, so a visualizer that fails to start cannot stop the loop
+    try { VIS.use(q.vis && VIS.mods[q.vis] ? q.vis : VIS.order[0], +(q.preset || 0)); } catch (x) { sceneError('music start: ' + (x.message || x)); }
     try { window.parent.postMessage({ kind: 'music-ready', sr: AC.sampleRate }, '*'); } catch (e) {}
   });
 })();

@@ -119,3 +119,18 @@ Music visualizers (same track, photos at t = 44 s, docs/photos/music/r6_*):
 
 Audio decode on the TV, per 10 s segment: decodeAudioData WAV 1.9 s, FLAC 11.5 s then "EncodingError"; our JS WAV
 reader 40 ms. AAC segments decoded one by one click at every join (sample step 2780 at the join, 183 inside).
+
+## Round 7: Winamp AVS presets through webvs (TV app 1.0.29)
+
+webvs 3.0.0 (WebGL1, no extensions) on its own canvas, 960x540, driven by our analyser and frame loop. 15 s per preset
+on the panel, same track. Full table in docs/reports/tv_round_7.txt.
+
+| Group | Presets | Result |
+|---|---|---|
+| Kept (steady >= 24 fps, draws correctly) | 10 | 24.9-58.0 fps |
+| Runs >= 24 fps but renders wrong (white / black / flat) | 7 | not shipped |
+| Too heavy (dips below 24) | 35 | 2.7-24.9 fps; most 80-97% JS busy (per-point scope scripts), 8 GPU-bound (per-pixel Movement) |
+| Fails in webvs (script or shader gaps) | 28 | draws nothing |
+
+Measuring note: a scene that draws nothing reads 400-490 fps on this TV (frame callbacks run unthrottled when
+nothing changes on screen), so such rows are failures, not fast.

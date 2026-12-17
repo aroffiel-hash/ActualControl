@@ -1,24 +1,114 @@
 {
   "about": "What the TV app can draw. The phone reads this to know scene ids and visualizer presets; config.json picks which get tiles. Adding one = a file here + an entry below + a config.json tile.",
   "ambient": {
-    "ink":    {"file": "ambient/ink.html",    "name": "Ink"},
-    "lava":   {"file": "ambient/lava.html",   "name": "Lava lamp"},
-    "stars":  {"file": "ambient/stars.html",  "name": "Stars"},
-    "plasma": {"file": "ambient/plasma.html", "name": "Interference"},
-    "trails": {"file": "ambient/trails.html", "name": "Trails"},
-    "fluid":  {"file": "ambient/fluid.html",  "name": "Fluid"},
-    "field":  {"file": "ambient/field.html",  "name": "Field"}
+    "ink": {
+      "file": "ambient/ink.html",
+      "name": "Ink"
+    },
+    "lava": {
+      "file": "ambient/lava.html",
+      "name": "Lava lamp"
+    },
+    "stars": {
+      "file": "ambient/stars.html",
+      "name": "Stars"
+    },
+    "plasma": {
+      "file": "ambient/plasma.html",
+      "name": "Interference"
+    },
+    "trails": {
+      "file": "ambient/trails.html",
+      "name": "Trails"
+    },
+    "fluid": {
+      "file": "ambient/fluid.html",
+      "name": "Fluid"
+    },
+    "field": {
+      "file": "ambient/field.html",
+      "name": "Field"
+    }
   },
   "music": {
     "host": "music/index.html",
-    "lib": ["music/engine.js", "music/feedback.js"],
+    "lib": [
+      "music/engine.js",
+      "music/feedback.js",
+      "music/avs/webvs.min.js"
+    ],
     "visualizers": {
-      "milk":     {"file": "music/milkdrop.js", "name": "Milkdrop", "presets": ["Liquid", "Ember", "Tunnel", "Vortex", "Rain", "Kaleido", "Breath", "Radial"]},
-      "alchemy":  {"file": "music/alchemy.js",  "name": "Alchemy", "presets": ["Ring", "Line"]},
-      "dotplane": {"file": "music/dotplane.js", "name": "Dot Plane", "presets": ["Clockwise", "CounterClockwise", "Static", "Dots", "Fuzz", "The Shakes"]},
-      "bars":     {"file": "music/bars.js",     "name": "Bars and Waves", "presets": ["Bars and Waves"]},
-      "battery":  {"file": "music/battery.js",  "name": "Battery", "presets": ["Battery"]},
-      "ambience": {"file": "music/ambience.js", "name": "Ambience", "presets": ["Ambience"]}
+      "milk": {
+        "file": "music/milkdrop.js",
+        "name": "Milkdrop",
+        "presets": [
+          "Liquid",
+          "Ember",
+          "Tunnel",
+          "Vortex",
+          "Rain",
+          "Kaleido",
+          "Breath",
+          "Radial"
+        ]
+      },
+      "alchemy": {
+        "file": "music/alchemy.js",
+        "name": "Alchemy",
+        "presets": [
+          "Ring",
+          "Line"
+        ]
+      },
+      "dotplane": {
+        "file": "music/dotplane.js",
+        "name": "Dot Plane",
+        "presets": [
+          "Clockwise",
+          "CounterClockwise",
+          "Static",
+          "Dots",
+          "Fuzz",
+          "The Shakes"
+        ]
+      },
+      "bars": {
+        "file": "music/bars.js",
+        "name": "Bars and Waves",
+        "presets": [
+          "Bars and Waves"
+        ]
+      },
+      "battery": {
+        "file": "music/battery.js",
+        "name": "Battery",
+        "presets": [
+          "Battery"
+        ]
+      },
+      "ambience": {
+        "file": "music/ambience.js",
+        "name": "Ambience",
+        "presets": [
+          "Ambience"
+        ]
+      },
+      "avs": {
+        "file": "music/avs.js",
+        "name": "AVS",
+        "presets": [
+          "elvis_real3d_beatspiral",
+          "Justin - groove",
+          "justin - scope 3d ring thing",
+          "justin - sexyfast",
+          "justin - spiro",
+          "justin - superscope neatness",
+          "justin-new2",
+          "mig - Spirostar - Negster.",
+          "mig-new4",
+          "Threesome"
+        ]
+      }
     }
   }
 }

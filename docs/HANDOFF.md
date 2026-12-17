@@ -111,6 +111,10 @@ Full list: docs/decisions.md.
 3. Hold-button bug (one hold sent 1 press where repeat sent 6).
 4. Trackpad gestures and volume drag, tested by touch on the iPhone.
 5. RETURN-hold exit of the TV app (untested).
+6a. AVS (round 7): 10 of the owner's Winamp AVS presets play through vendored webvs (tv-app/scenes/music/avs/,
+   PATCHES.md lists the changes). Next levers, in order: Movement on a grid instead of per pixel; Fast Brightness,
+   Bump and Water as build-time translations or webvs components (~67 more presets); the 7 that render wrong.
+   Rebuild: avs-file-decoder (Node) -> tools/avs_build.py --allow Movement,Blur -> probe on the panel.
 6. Fluid tile: still the owner's call. All 19 visualizer presets are kept (owner), each with an "in rotation" tick.
    Tiles are config.json "screen" entries; a new scene is one file in tv-app/scenes/ambient|music/ + a manifest line.
 6a. Reference pairs: the owner's Milkdrop and Alchemy shots are not on the Mac; with them, make side-by-side photos

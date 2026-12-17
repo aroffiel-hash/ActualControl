@@ -45,7 +45,8 @@ if __name__ == "__main__":
         st = get(f"/tvapp/status?stats=20")
         rows = [s for s in st["stats"] if s["t"] >= start + 4 and s.get("opts", {}).get("vis") == m]
         tv = get("/music/state")["tv"]
-        photo = os.path.join(out, f"{m}_{i}_{vis[m][int(i)].replace(' ', '')}.jpg")
+        safe = "".join(ch for ch in vis[m][int(i)] if ch.isascii() and ch.isalnum())[:40]
+        photo = os.path.join(out, f"{m}_{i}_{safe}.jpg")
         try:
             eyes.grab(photo)
         except Exception as e:
