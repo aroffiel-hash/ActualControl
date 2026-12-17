@@ -1,14 +1,14 @@
 # Movie sharing on the Mac
 
-Sharing starts by itself when you log in: launch agent `~/Library/LaunchAgents/com.tvremote.movieshare.plist`
-(label `com.tvremote.movieshare`, RunAtLoad, KeepAlive). It runs `/opt/homebrew/bin/python3 -u
-~/samsung-tv/movie_share.py` and pipes its output through `tools/logpipe.py` into
-`~/Library/Logs/tvremote/movie_share.log` (rotates at 5 MB, three old copies). launchd's own messages go to
+Sharing starts by itself when you log in: launch agent `~/Library/LaunchAgents/com.actualcontrol.movieshare.plist`
+(label `com.actualcontrol.movieshare`, RunAtLoad, KeepAlive). It runs `/opt/homebrew/bin/python3 -u
+~/ActualControl/movie_share.py` and pipes its output through `tools/logpipe.py` into
+`~/Library/Logs/actualcontrol/movie_share.log` (rotates at 5 MB, three old copies). launchd's own messages go to
 `launchd.log` in the same folder. No terminal or Claude window has to be open.
 
-- Restart: double-click `Restart Movie Sharing.command`, or `launchctl kickstart -k gui/$(id -u)/com.tvremote.movieshare`.
-- Stop it: `launchctl bootout gui/$(id -u)/com.tvremote.movieshare`. Start it again with
-  `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.tvremote.movieshare.plist`.
+- Restart: double-click `Restart Movie Sharing.command`, or `launchctl kickstart -k gui/$(id -u)/com.actualcontrol.movieshare`.
+- Stop it: `launchctl bootout gui/$(id -u)/com.actualcontrol.movieshare`. Start it again with
+  `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.actualcontrol.movieshare.plist`.
 - Keep-awake: only movie_share's own `caffeinate`, while the TV is reading a stream and 15 minutes after.
   Nothing else keeps the Mac awake.
 
@@ -27,7 +27,7 @@ the Mac is not sharing, look for this prompt or re-add Python there, then run Re
 
 ## Check after a Mac restart
 1. Log in. Wait 30 s. Do not open a terminal.
-2. `launchctl print gui/$(id -u)/com.tvremote.movieshare | grep -E "state|pid"` shows `state = running`.
+2. `launchctl print gui/$(id -u)/com.actualcontrol.movieshare | grep -E "state|pid"` shows `state = running`.
 3. `curl -s http://127.0.0.1:8767/api/list` lists the films, and the remote's Movies card shows one.
-4. `tail ~/Library/Logs/tvremote/movie_share.log` ends with "Movie sharing is on".
-5. `launchctl kickstart -k gui/$(id -u)/com.tvremote.movieshare`, wait 15 s, repeat step 3.
+4. `tail ~/Library/Logs/actualcontrol/movie_share.log` ends with "Movie sharing is on".
+5. `launchctl kickstart -k gui/$(id -u)/com.actualcontrol.movieshare`, wait 15 s, repeat step 3.

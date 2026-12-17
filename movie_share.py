@@ -17,7 +17,7 @@ class QuietServer(ThreadingHTTPServer):
 TV_IP, PHONE_IP, PHONE = "192.168.1.84", "192.168.1.81", "http://192.168.1.81:8765"
 PORT = 8767
 ROOTS = [os.path.expanduser("~/Downloads"), os.path.expanduser("~/Movies")]
-CACHE = os.path.expanduser("~/Library/Caches/tvremote")
+CACHE = os.path.expanduser("~/Library/Caches/actualcontrol")
 FF = "/opt/homebrew/bin/"
 VIDEO_EXT = {".mkv": "video/x-mkv", ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".avi": "video/x-msvideo"}
 TEXT_SUBS = {"subrip", "ass", "ssa", "mov_text", "webvtt", "text"}

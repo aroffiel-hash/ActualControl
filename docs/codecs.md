@@ -33,7 +33,7 @@ So HEVC 10-bit, AV1 and VP9 are **not** converted, although the plan expected to
 - If subtitles were wanted, the movie card says "Subtitles after conversion (N%)", then shows a
   "Subtitles ready" button. The button restarts the film on the finished copy at the current position
   (about 4 s). It never restarts on its own. A skip or jump after conversion also restarts on the finished copy.
-- The finished MKV is kept in ~/Library/Caches/tvremote (30 GB limit, oldest removed first).
+- The finished MKV is kept in ~/Library/Caches/actualcontrol (30 GB limit, oldest removed first).
 - Streaming while converting needs H.264 or HEVC video in the result; otherwise (AV1, VP9, FLAC kept) it waits.
 - Not tried with a real film: none in the library needs converting. Next-episode into a converting file
   is not tried either.

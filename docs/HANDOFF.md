@@ -1,0 +1,139 @@
+# ActualControl: handoff (read this first)
+
+## 1. What this is
+ActualControl is a private, one-user companion app for the owner's Samsung AU7000 TV (UN50AU7000FXZX, Tizen 6.0,
+Spanish menus). The owner runs it from an icon on his iPhone home screen; the goal is that the physical remote is
+never needed. Three machines: an **Android phone** (Huawei Mate 20 Pro, Termux) runs the server (`server.py`, port
+8765) and talks to the TV; the **Mac** runs the movie helper (`movie_share.py`, port 8767, launch agent) and all
+build-time tools; the **TV** runs our own Tizen web app (`tv-app/`, id `TvRmtBase1.Base`, shown as ActualControl).
+Everything stays on the LAN: TV 192.168.1.84, phone 192.168.1.81, Mac 192.168.1.137. No cloud.
+
+## 2. How to resume
+- **Clone:** `gh repo clone aroffiel-hash/ActualControl ~/ActualControl`.
+- **Secrets are not in the repo:** `token.txt` (TV pairing token), `phone_key` (SSH key for the phone),
+  `config.json` (copy from `config.example.json`), `~/SamsungCertificate/TV` (Samsung author/distributor
+  certificates, profile "TV", expires 16 Dec 2027), `~/.tizen-private/` (DUID, capability dump, author password).
+  The owner holds `~/ActualControl-backup-<date>.tgz` with all of them. Never print their contents.
+- **Python:** `python3 -m venv .venv && .venv/bin/pip install samsungtvws` (plus Pillow/numpy for tools/eyes.py).
+- **Deploy to the phone (Wi-Fi):** `tools/deploy.sh`. It copies over sshd on 192.168.1.81:8022 (user u0_a209,
+  HostKeyAlias `[127.0.0.1]:18022`), restarts, and checks the running file hashes. Never deploy another way.
+- **Tests:** `.venv/bin/python tools/monitor_test.py` and `tools/idle_test.py` (fake TV, no hardware).
+- **Camera checks:** `tools/eyes.py` grabs a still from the phone camera (adb, or the Wi-Fi sshd fallback) and judges
+  it with a named check (`sound_row`, `sound_list:N`, `devdialog`, `clockapp`, ...). `eyes.Approver` approves each
+  server KEY_ENTER while the file `~/tv/gate.on` exists on the phone. Build-time only.
+- **TV app:** edit `tv-app/`, bump the version in `config.xml`, run `tools/tvapp_install.sh`. Needs the Tizen CLI
+  (`~/tizen-studio`, Java 8 first on PATH: `$HOME/.package-manager/jdk/Contents/Home/bin`), the TV **on** and in
+  **Developer mode** (host 192.168.1.137), and `sdb connect 192.168.1.84:26101`. Port 26101 only answers while the TV
+  is on; wake it first (WoL) and keep it on.
+- **Mac helper:** launch agent `com.actualcontrol.movieshare`; restart with "Restart Movie Sharing.command".
+
+## 3. Standing rules (and why)
+1. Camera is build-time only: the server must work with no camera.
+2. Never send KEY_HOME: it opens the Smart Hub bar, which RETURN never closes.
+3. No KEY_ENTER without a passing photo check (while building/testing): an OK on the wrong screen can change a
+   setting or start a purchase.
+4. Deploy verifies the running version: "copied" once differed from "running".
+5. No AI model or API key in the runtime app: nothing outside the LAN to fail or leak.
+6. Menu routines close by REST-launching a different app, then the original one again (relaunching the same app
+   does not close menus). The different app is now our own `TvRmtBase1.Base`; another streaming app is the fallback.
+7. Sound and sleep routines run over the TV app (wired 17 Dec): it is black, silent and ignores keys.
+8. Status says "sent, unverified" when nothing confirmed the result.
+9. TV settings are changed only with the owner's explicit OK; never sign in, accept or buy anything.
+10. Never print secrets; reuse the saved token and never re-pair (keep the TV-side client names `TV Remote` /
+    `PhoneTvRemote`).
+11. One persistent TV socket. 12. Never move a threshold to turn an unreadable frame into a pass.
+13. No photos with account names in the repo. 14. Stop only processes you started.
+Full list: docs/decisions.md.
+
+## 4. TV capabilities (evidence in docs/reports and docs/photos)
+| Capability | Status | Evidence |
+|---|---|---|
+| REST :8001 launch by app id, app status, power state | VERIFIED | used every day; tv_round_1 |
+| WebSocket :8002 keys | VERIFIED, write-only: no events, app list never answers | tv_round_1 line 39, features_raw.md |
+| UPnP volume, mute (:9197), DLNA playback | VERIFIED | server.py, codecs.md |
+| UPnP eventing (Probe D) | UNVERIFIED (no result recorded in the repo) | - |
+| KEY_PMODE opens the picture mode list | VERIFIED 20/20 | photos/01, 02 |
+| KEY_SLEEP opens the timer list | VERIFIED | photos/03, 04 |
+| A key for sound mode | NOT POSSIBLE; reached through MENU > Sonido | photos/05-07 |
+| KEY_MENU opens full Settings, also over our app | VERIFIED | tv_round_1 a; phase6.md check 3 |
+| RETURN closes the Smart Hub bar | NOT POSSIBLE (never closes it) | tv_round_1 c |
+| REST relaunch of the same app closes menus | NOT POSSIBLE; a different app does | tv_round_1 d |
+| YouTube over DIAL :8080 (open video, close) | VERIFIED | features_raw.md |
+| YouTube lounge queue | LIKELY (built; not tested with real episodes) | server.py |
+| Deep links into apps (REST and DIAL) | NOT POSSIBLE | docs/deeplinks.md |
+| Network after power-off | VERIFIED: gone after ~18-25 s; WoL wakes in ~5 s | docs/power.md |
+| Developer mode On, host 192.168.1.137, sdb :26101 only while on | VERIFIED | photos/10, power.md |
+| Our app survives reboot, launches by REST | VERIFIED | photos/11-13, phase6.md |
+| Codecs refused: H.264 10-bit, DTS, TrueHD, FLAC-in-MP4 | VERIFIED | codecs.md, tv_round_3 |
+| Codecs playing: HEVC 8/10-bit, AV1, VP9, AAC/AC3/EAC3/Opus | VERIFIED (sound itself unheard, TV muted) | codecs.md |
+| HLS and MP4 over http play; raw TS and direct https don't | VERIFIED | tv_round_2 5.1 |
+| Software reboot | NOT POSSIBLE (held KEY_POWER gives standby) | power.md |
+| SmartThings cloud setting picture/sound modes | LIKELY, but excluded by owner decision | - |
+
+## 5. Decisions made with the owner
+- SmartThings and any cloud: excluded (local only).
+- No PIN or https on the LAN page (one user, home LAN; costs Paste & play).
+- YouTube autoplay off. Next episode starts automatically with a 15 s Cancel.
+- TV auto power-off Off; the app's idle-off replaces it: 4 h with an app open, 90 min on Home, 60 min on a paused
+  movie, with a volume-dip warning first.
+- YouTube profile pick on launch: LEFT x3, OK.
+- MUBI, ViX, Claro left out (no launchable app id).
+- Firmware auto-update left to the owner.
+- Phone moved to a wall charger; deploys over Wi-Fi.
+- Gallery rejected as the switch-to app (it asks for a PIN); our own app took its place.
+- Phase 6b scoped to two scenes only: WebGL Fluid Simulation and fieldplay.
+
+## 6. Status
+| Area | Status | Proof |
+|---|---|---|
+| Volume, mute, power, WoL, presets, app grid | done | tv_round_1-3 |
+| Picture mode | done | photos/01-02, tools/golden/pmode_runs |
+| TV sleep timer | done ("sent, unverified") | photos/03-04 |
+| Sound mode (gated menu route) | done, ~4/5 pass, refusals change nothing | tv_round_4, photos/05-07 |
+| Security (Host/Origin, key allowlist), speed (SSE, hold) | done | tv_round_2 |
+| Idle-off | done | tools/idle_test.py |
+| Movies from the Mac, resume, conversion, subtitles | done | codecs.md, tv_round_3 |
+| Cast a link, series queue | done (generated clips) | tv_round_2 |
+| Deep links | blocked (TV) | deeplinks.md |
+| UI pass 2 | done on desktop screenshots; iPhone check pending | photos/08-09 |
+| Mac launch agent | done; Mac restart test pending | movie-sharing.md |
+| Phone power-cycle | not started | phone-setup.md |
+| Phase 6 probe app + step 6 | done | phase6.md, tv_round_4 |
+| Phase 6b ambient scenes | not started | - |
+
+## 7. Backlog (priority order)
+1. Phone reboot test (tools/reboot_check.py; owner power-cycles).
+2. Mac restart test (agent comes back by itself).
+3. Hold-button bug (one hold sent 1 press where repeat sent 6).
+4. Trackpad gestures and volume drag, tested by touch on the iPhone.
+5. RETURN-hold exit of the TV app (untested).
+6. Phase 6b: vendor WebGL-Fluid-Simulation and fieldplay into tv-app/scenes/vendor, fps/CPU probe, Ambient section.
+7. TV as a display (Mac screen to TV).
+8. Whisper subtitles for films without them.
+9. iPhone media drop zone.
+10. Companion view.
+11. Watch log.
+12. Remote-parity audit (every physical key has a page equivalent).
+13. Shortcuts automations.
+14. YouTube queue playback test with real episodes.
+15. Seeking on prepared (still converting) streams.
+Parked: own-app deep-link probe; two-video PiP probe; standby-network probe with our app running.
+
+## 8. Owner preferences
+One user. No HDMI or antenna. Runs the remote from the iPhone home-screen icon. Nothing may depend on the CLI being
+open. Wants the physical remote to be unnecessary. Plain language, no corporate filler. Keep the TV muted (or as
+low as possible) while testing.
+
+## 9. Paste this into a new Claude chat
+```
+You are continuing ActualControl, a local-only companion app for one Samsung AU7000 TV.
+Read first: README.md, docs/HANDOFF.md, docs/decisions.md, and the newest file in docs/devlog/.
+Code: server.py (runs on the Android phone), movie_share.py (Mac launch agent), tv-app/ (Tizen app).
+Never print secrets (token.txt, phone_key, certificates, DUID); they are not in the repo.
+Never send KEY_HOME; never send KEY_ENTER without a passing tools/eyes.py photo check.
+Change no TV setting and accept/sign in/buy nothing without the owner's explicit OK. Keep the TV muted.
+Deploy only with tools/deploy.sh; reuse the saved token, never re-pair; stop only processes you started.
+Report results as "sent, unverified" when nothing confirmed them.
+For a status report, write ~/Downloads/tv_round_<n>.txt: STATE AS LEFT, RESULTS BY STEP, BLOCKED, QUESTIONS.
+End every work session with a docs/devlog/<date>.md entry (docs/devlog/TEMPLATE.md).
+```

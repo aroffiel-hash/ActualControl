@@ -4,7 +4,7 @@ serve picture and sound separately, need request headers, or only offer https.""
 import hashlib, json, os, re, shutil, subprocess, time, threading
 
 BIN = "/opt/homebrew/bin/"
-ROOT = os.path.expanduser("~/Library/Caches/tvremote/cast")
+ROOT = os.path.expanduser("~/Library/Caches/actualcontrol/cast")
 FORMAT = "bv*[vcodec^=avc1][height<=1080]+ba[acodec^=mp4a]/b[vcodec^=avc1][height<=1080]/bv*[height<=1080]+ba/b"
 NET = ["-protocol_whitelist", "http,https,tcp,tls,crypto"]   # a link must never make ffmpeg read local files
 JOB = {"proc": None, "id": None}

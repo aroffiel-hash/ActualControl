@@ -1,0 +1,73 @@
+{
+ "cap": 100,
+ "night_cap": 100,
+ "night_from": "22:00",
+ "night_to": "07:00",
+ "app_volume": {},
+ "schedules": [],
+ "apps": [
+  {
+   "key": "youtube",
+   "label": "YouTube",
+   "id": "111299001912",
+   "color": "#ff0033"
+  },
+  {
+   "key": "netflix",
+   "label": "Netflix",
+   "id": "3201907018807",
+   "color": "#e50914"
+  },
+  {
+   "key": "prime",
+   "label": "Prime",
+   "id": "3201910019365",
+   "color": "#00a8e1"
+  },
+  {
+   "key": "disney",
+   "label": "Disney+",
+   "id": "3201901017640",
+   "color": "#2f6bff"
+  },
+  {
+   "key": "hbo",
+   "label": "HBO Max",
+   "id": "3202301029760",
+   "color": "#8b5cf6"
+  },
+  {
+   "key": "appletv",
+   "label": "Apple TV",
+   "id": "3201807016597",
+   "color": "#c7c7cc"
+  },
+  {
+   "key": "tubi",
+   "label": "Tubi",
+   "id": "3201504001965",
+   "color": "#ff6a3d"
+  },
+  {
+   "key": "pluto",
+   "label": "Pluto TV",
+   "id": "3201808016802",
+   "color": "#ffd400"
+  },
+  {
+   "key": "spotify",
+   "label": "Spotify",
+   "id": "3201606009684",
+   "color": "#1db954"
+  }
+ ],
+ "next_episode": true,
+ "power_guard": false,
+ "idle_off_minutes": 90,
+ "app_idle_hours": 4,
+ "paused_off_minutes": 60,
+ "apps_complete": false,
+ "idle_warn": true,
+ "idle_warn_seconds": 180,
+ "_note": "Copy to config.json and adjust. config.json is not committed. Network addresses (TV 192.168.1.84, phone 192.168.1.81, Mac 192.168.1.137) are constants at the top of server.py, movie_share.py and tools/; the TV token lives in token.txt (not committed)."
+}

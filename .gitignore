@@ -11,7 +11,6 @@ tools/golden/**/*.mp4
 tools/golden/probes/
 # proof and probe photos can show profile names: they stay on disk only
 tools/golden/**/*.jpg
-docs/photos/
 recent.json
 queue.json
 *.wgt
@@ -20,3 +19,24 @@ queue.json
 .manifest.tmp
 tv-app/author-signature.xml
 tv-app/signature*.xml
+
+# ActualControl hygiene (Job 1)
+phone_key*
+*.p12
+*.pwd
+*.pem
+.tizen-private/
+tv-app/.sign/
+tv-app/.buildResult/
+tools/golden/**/*.mp4
+__pycache__/
+scratch/
+cache/
+.cache/
+*.tgz
+# docs/photos holds only the curated, OCR-checked proof set; raw probe photos stay in docs/photos/_raw (never committed)
+docs/photos/*
+!docs/photos/*.jpg
+!docs/photos/*.png
+!docs/photos/README.md
+docs/photos/_raw/

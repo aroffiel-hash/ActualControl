@@ -1,0 +1,43 @@
+ROUND 4  (16-17 Dec 2026)  Phase 6: our own Tizen app
+
+RESULT: the probe app works and replaces the "different app" trick. All five checks pass. No player built.
+
+Setup
+- Developer mode on (Apps > 12345 > On, host 192.168.1.137). Needed a real restart: held KEY_POWER through the API
+  (POST /reboot) only gives standby, so the owner restarted it by hand.
+- Tizen Studio CLI + TV Extensions + cert add-on installed on the Mac (docs/tizen-setup.md). Package manager needs Java 8.
+- sdb connects only while the TV is On and on the network (about 25 s after standby it closes). docs/power.md.
+- Samsung TV certificate profile "TV" (author + distributor, DUID included) made by the owner through Certificate
+  Manager and the Samsung login. No credentials seen or stored. Files: ~/SamsungCertificate/TV, ~/.tizen-private.
+
+App: tv-app/ TvRmtBase1.Base v1.0.2: black screen, clock, WebSocket hello to the phone, keys swallowed except the ones
+the TV owns. Install: tools/tvapp_install.sh. Phone server: /tvapp WebSocket (TV address only).
+
+The five checks
+1 REST launch by id ................. pass (photo: clock on black)
+2 survives a TV reboot .............. pass (standby cycle and a real restart; still installed, launches)
+3 KEY_MENU opens Settings ........... pass after a fix (first builds swallowed it: key names are "Menu"/"VolumeUp")
+4 arrows and ENTER do nothing ....... pass (4 arrows + one photo-gated ENTER, screen unchanged)
+5 switch away and back .............. pass
+Not tested: the 2 s RETURN hold that exits the app.
+
+Step 6: switch-to app for the menu routines
+- Sound and TV-sleep routines now close Settings with our app. First version never saw the app as "visible" (REST
+  never reports it), so it fell back to Netflix 5 of 5 times: found by reading /holdlog, fixed to wait for the app's own
+  hello.
+- Sound route, 5 runs through the gate: 4 passed, 1 refused (menu not open at the first check). Earlier attempt with the
+  fallback: 2 passed, 3 refused. Sound mode cannot be read back, so "passed" means the menu route and the panel photo.
+- Remote: toast "Pauses what's playing for ~10 s" before a sound-changing preset or a TV-timer sleep while something plays.
+  Movie path saves and restarts the position like the subtitle change.
+- The sound mode was left on "adaptive" by the last run; the TV is muted at volume 10.
+
+Found / fixed on the way
+- Certificate signature files written into tv-app/ by `tizen package` had been committed; removed from history,
+  gitignored.
+- ENTER check for the Developer mode dialog (Aceptar must be the lit button) and for our app (eyes.py).
+- eyes.py takes camera stills over Wi-Fi when no USB is attached.
+- Two probe runs were wasted by backgrounding a job with `&` inside a background shell (killed with it).
+
+What a player version needs: docs/phase6.md.
+Open: real RETURN-hold test; phone power-cycle test (tools/reboot_check.py); Mac launch agent kickstart check;
+sound mode cannot be verified except by photo.

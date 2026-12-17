@@ -1,0 +1,76 @@
+TV REMOTE - ROUND 2 REPORT (unattended run)
+Paths are under ~/samsung-tv unless noted. No secrets included.
+
+STATE AS LEFT
+TV off (PowerState standby, black photo). Before power off: YouTube home, volume 15, unmuted.
+Sound Amplificar, picture Natural (both read by photo). Movie resume point intact (1407 s, about 23:27).
+Phone screen setting restored (stay-on 0), screen asleep. OK gate removed, sound switched on.
+Movie sharing left running on the Mac, kept awake. Nothing purchased, signed in or accepted.
+
+RESULTS BY STEP
+1. Sound route: PASS. 10/10 by read-back photo plus OCR, order mixed (tools/golden/sound_end/set5_*.jpg).
+   Movie preset three times: NOT 3/3. Two batches, each 2/3 (4 of 6 overall). Both misses: the photo gate
+   refused the OK on the sound list although the screen looked right; background next to the highlight read
+   196-198 against a limit of 194. I did not move the limit. The preset stopped there, as designed.
+   Earlier sets (timing data only): 2/10, 4/10, 8/10, 10/10 by the old detector. No run was seen to set a
+   wrong mode; misses were unreadable frames, checker errors or a lost first key.
+2. Catalog: DONE. ~/Downloads/tv_catalog.txt and tv_catalog.zip (apps_raw, menus_raw, features_raw, photos).
+   21 installed apps; ids answered for 14. Sub-pages needing OK and the accessibility shortcut not captured.
+3. Security and bugs: PASS. Foreign Host/Origin get 403, unlisted keys rejected, Power button, volume-limit
+   crash, HTTP/1.1, quiet movie-share resets.
+4. Speed: PASS. Live state push (/events), cached limit check, server-side hold/repeat, ping keeps the
+   socket (5/5 MENU accepted after 40 s idle). One hold test sent 1 press where its repeat sent 6; cause
+   not established.
+5. UI tasks 1-15: DONE except two, checked by screenshot with fake data (tools/golden/ui/ui_before.png,
+   ui_after.png). NOT tested by touch: trackpad gestures, dragging the volume number.
+   - 6: the text box stays always visible; the TV sends no "keyboard open" event.
+   - "Paste & play" will not show on the phone: browsers allow clipboard reading only on https.
+6. Phase 5.
+   5.1 Paste a link: PASS. YouTube and MP3 played end to end (photo checked). TV plays MP4, HLS, MP3 over
+       http; raw TS and direct https did not play, so the Mac relays every link. No seeking while a long
+       video is still being prepared. yt-dlp warns it is over 90 days old.
+   5.3 Series: PASS on three generated 45 s clips. Episode 1 moved to 2 by itself; Cancel at 3 held.
+       Not tested with real episodes or with subtitles on the queued episode.
+   5.5 Deep links: NOT POSSIBLE with either launch route (docs/deeplinks.md). Nothing built.
+
+UNEXPECTED
+- Early on, a failed deploy sent OK to the old server with no photo check, and a news video played. The
+  deploy script now verifies the running version.
+- YouTube's home screen starts playing the focused video after about 100 s idle, and then resumes it.
+- The TV drops the first key on an idle connection; a 10 s ping fixes it.
+- Setting the volume also unmutes. Restoring 15 after presets left it unmuted once; muted again at once.
+- Pressing Sleep "Off" with only a server timer running opened the TV's sleep list. The gate refused the OK,
+  nothing changed. Fixed: it now cancels without sending keys.
+- A deep-link probe closed Netflix and the TV fell back to live Samsung TV Plus. Stopped by app switch.
+- One YouTube cast failed at the TV and fell back to the YouTube app. A retry was added. That fallback put
+  "Big Buck Bunny" in your YouTube history/recommendations.
+- I first wrote that the TV refuses https, based on a link that did not exist. Retested with a real file:
+  it still did not play.
+
+WHAT CHANGED
+server.py, movie_ctl.py (phone); movie_share.py, new cast_resolve.py (Mac); tools/; docs/. All committed
+locally. Sound enabled. Phone: probe scripts and gate file removed.
+Committed photos were checked for account names (OCR and by eye): none. There is no git remote.
+
+WHAT TO KNOW BEFORE USING IT
+- With the camera gate removed, sound presets, the Sleep buttons and the YouTube profile pick send OK
+  without looking. Sound results are reported as "sent, unverified".
+- Anyone on your Wi-Fi can open the remote, including Paste a link.
+
+BLOCKED
+- Text box only while the TV keyboard is open (no TV event). Deep links. App list over websocket.
+- Automatic clipboard paste (needs https).
+
+TEN QUESTIONS
+1. Movie preset at 4/6 with the camera watching: good enough, or should the detector be reviewed? Its
+   "outside the highlight" condition is my own addition to your four.
+2. In daily use, is blind OK for sound acceptable, or should sound stay out of the presets?
+3. The detector no longer requires readable text in the highlighted row (the camera clips it). Keep that?
+4. Should YouTube autoplay be turned off in YouTube's settings?
+5. Should the profile pick (LEFT x3, OK) stay when YouTube opens?
+6. Is serving the remote over https worth it to get Paste & play?
+7. For long links, start fast without seeking (now), or wait and allow seeking?
+8. Next episode: is the automatic start with a 15 s Cancel what you want, or off by default?
+9. Which should come next in Phase 5: YouTube search and queue, any-file transcoding, or the iPhone share
+   shortcut?
+10. Do you want a PIN or token on the remote page?

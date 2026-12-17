@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets"
-        id="http://tvremote.local/base" version="1.0.2" viewmodes="maximized">
+        id="http://tvremote.local/base" version="1.0.3" viewmodes="maximized">
   <tizen:application id="TvRmtBase1.Base" package="TvRmtBase1" required_version="6.0"/>
   <content src="index.html"/>
   <feature name="http://tizen.org/feature/screen.size.all"/>
   <icon src="icon.png"/>
-  <name>TV Remote Base</name>
+  <name>ActualControl</name>
   <!-- Only what the probe needs: remote key registration, and a plain WebSocket to the phone. -->
   <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
   <tizen:privilege name="http://tizen.org/privilege/internet"/>

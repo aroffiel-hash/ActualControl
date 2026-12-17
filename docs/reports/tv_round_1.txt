@@ -1,0 +1,62 @@
+TV REMOTE - ROUND 1 REPORT
+Photos are under ~/samsung-tv/tools/golden/. No secrets are included.
+
+1. PROBES a-e
+a. MENU from YouTube opens the full Settings window; no quick bar. probes/a_menu_from_youtube.jpg
+b. Settings does not hide by itself after more than 20 s. probes/b_after_20s.jpg
+c. From the open sound list: RETURN 1 goes to the panel row, 2 to the sidebar, 3 to the Smart Hub bar.
+   RETURN 4 and 5 do nothing; RETURN never closes the hub bar. probes/c0_list_open.jpg ... c5_after_return_5.jpg
+d. Relaunching the front app over REST closes neither Settings nor the hub bar.
+   probes/d_relaunch_over_settings.jpg, d2_relaunch_over_hubbar.jpg
+   Launching a DIFFERENT app does close both, and relaunching the first returns to the same screen.
+   probes/f3_launch_other_app_over_bar.jpg, f5_after_netflix.jpg, f6_back_to_youtube.jpg
+e. REST "visible" stays true with Settings or the hub bar open, so it cannot detect an open menu.
+   Seen in the status replies during c and d; no photo for this one.
+
+2. KEY SEQUENCES (pause in seconds after each key)
+Picture (in the app): PMODE 1.2, UP x4 0.5, DOWN x n 0.5, ENTER 1.5, then REST-launch the front app.
+  n: dynamic 0, standard 1, natural 2, movie 3, filmmaker 4.
+  Proven 20/20 over a paused movie (pmode_runs/), and 5/5 modes through POST /picture (picture_server_runs/).
+Sleep timer (NOT in the app): SLEEP 2.0, ENTER 1.5, UP x4 0.5, DOWN x i 0.5, ENTER 1.5.
+  i: off 0, 30 1, 60 2, 120 3, 180 4. Each option set correctly once (sleep_runs/). RETURN twice does not close it.
+Sound (in the code but switched off): MENU 2.5, DOWN 1.2, RIGHT 1.2, UP x4 0.5, DOWN 1.2, ENTER 1.5,
+  UP x3 0.5, DOWN x n 0.5, ENTER 1.5, then close by switching apps.
+  n: standard 0, adaptive 1, amplify 2.
+
+SOUND, TEN RECORDED RUNS
+10/10 ended on the requested mode. 139 key presses, none dropped, so there is nothing to show about
+whether drops follow a panel opening or are random. No pauses were changed.
+Each run has a frame cut just before the next key: sound_frames/NN_mode_sheet.jpg, timings in NN_mode.log.
+Runs 1, 3 and 7-9 have washed-out last frames (dirty lens, since cleaned); 7-9 are also confirmed by the
+opening panel of the next run.
+Replies from the phone server: median 13 ms. The one slow reply (1.55 s) was the very first key of run 1,
+probably opening the TV connection.
+Limit: these runs sent the keys one by one through /key with the app's pauses, not through /sound.
+An earlier ten-run test through /sound failed (at least runs 4 and 7 wrong). I do not know why it differed.
+Sound stays switched off.
+
+3. LISTENING TEST (from the phone, 75 s)
+App list request (ed.installedApp.get): no reply.
+Websocket events: none at all, during MENU (Settings), MENU again (hub bar), REST launch of Netflix,
+REST launch of YouTube, LEFT, UP, OK, RETURN. So no event fires when a menu or the hub bar opens.
+Limit: the screen was not photographed between those keys, only before and after.
+
+4. UNEXPECTED
+- A YouTube video started by itself during the first sound test, probably an OK reaching YouTube.
+- I told the owner I had removed the blind OK from the listening test. The edit had failed and the
+  original ran. The screen afterwards shows YouTube home, no video started (probes/r8_after_listen.jpg).
+- My sound tests left the TV on Standard; restored to Amplify (the owner's setting).
+- The movie that was paused was stopped when YouTube was opened. Resume point saved at about 23:30.
+- Some probe photos show profile or account names. They are not committed.
+- YouTube's profile picker appeared on 1 of 6 launches. The first profile has focus; OK selects it.
+  LEFT x3, OK on the normal home screen returns to the same screen. Whether LEFT wraps on the picker
+  is not verified.
+
+5. CHANGES AND WHAT IS BLOCKED
+server.py (deployed): picture uses PMODE; sound switched off and would answer "sent, unverified";
+  Home-based menu routine removed; YouTube launch picks the first profile (LEFT x3, OK) when YouTube
+  was not already running. That routine is not yet tested through the app.
+tools/: build-time camera, probe, proof and recording scripts. docs/: task files.
+Blocked: sound presets (the /sound route itself has not passed); app list over websocket (no reply).
+TV is still muted at volume 15.
+Next: catalog task, then security, bug fixes, speed, UI tasks, Phase 5.

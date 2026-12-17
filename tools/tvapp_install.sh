@@ -8,7 +8,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"; TV=192.168.1.84:26101; OUT="$(mktemp -
 sdb connect $TV >/dev/null
 tizen package -t wgt -s TV -o "$OUT" -- "$ROOT/tv-app" >/dev/null
 rm -f "$ROOT/tv-app/.manifest.tmp"
-mv "$OUT/TV Remote Base.wgt" "$OUT/tvbase.wgt"
+mv "$OUT/ActualControl.wgt" "$OUT/tvbase.wgt"
 sdb -s $TV push "$OUT/tvbase.wgt" /home/owner/share/tmp/sdk_tools/tmp/tvbase.wgt >/dev/null
 sdb -s $TV shell 0 vd_appinstall TvRmtBase1 /home/owner/share/tmp/sdk_tools/tmp/tvbase.wgt | grep -v "installing\["
 rm -rf "$OUT"

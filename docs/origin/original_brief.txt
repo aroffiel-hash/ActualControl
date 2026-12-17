@@ -1,0 +1,14 @@
+
+
+Goal: Set up fast, local, persistent volume control for a Samsung AU7000 (Tizen 6.x) smart TV over the LAN, so I can bind "volume down/up/mute" to hotkeys. No SmartThings, no cloud. Control via Samsung's local WebSocket API.
+
+Please do, in order, pausing to show me output:
+
+Detect my OS and confirm Python 3 is installed (install if missing, ask first).
+Help me find the TV's local IP — scan the LAN or check ARP, and confirm it's reachable (ping, and check ports 8001/8002 are open).
+Install samsungtvws in a virtual environment.
+Run a first-time pairing connection. Warn me before you run it that the TV will show an on-screen "Allow" prompt I must accept manually — wait for me to confirm I've accepted before continuing. Save the resulting token to a file so future runs are instant.
+Once paired, send a single test command (volume down one step) to confirm end-to-end control works. Stop here and let me verify the volume actually changed.
+Only after I confirm: build a persistent-connection script with hotkey bindings for vol down / vol up / mute. Ask me what keys I want and whether I'm at the keyboard or want a macro-pad setup.
+
+Important: Keep the WebSocket connection persistent/reusable so there's no per-press reconnect delay — the whole point is to be faster than the SmartThings app. Reuse the saved token; never re-pair unnecessarily.

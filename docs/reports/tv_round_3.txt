@@ -1,0 +1,78 @@
+TV ROUND 3, 16 Dec (run finished about 17:45)
+
+STATE AS LEFT
+- TV off (photo), volume 10 and muted as last set. Nothing was accepted, signed in to or bought.
+- Phone: server running and deployed; OK gate removed, so your OK button works; "stay awake while charging"
+  back to 0 (its original value). Still plugged into the Mac, same spot: move it to the wall charger.
+- Mac: movie sharing running, with caffeinate.
+- Resume point: Paper Tiger at 25:39.
+
+RESULTS BY STEP
+1a. Power. The TV drops off the network 18 s after power-off. Wake-on-LAN brought it back in 5.1 s.
+    Not tested after hours off. docs/power.md.
+1b. Bottom bar, one button row, slowest-action timing, short preset subtitles: deployed. Seen only with fake
+    data in a desktop screenshot, not on the iPhone.
+2.  Stall during wake (real TV, 45 s): /health max 217 ms, /state max 216 ms. Mute was refused at once while
+    the TV was off, then some presses failed after 3-6 s during the first 30 s of boot, then about 20 ms.
+    I then capped a connect at 3 s in all (tested on the fake TV, not re-measured on the real one).
+    Before/after on a FAKE TV only: key on a half-dead TV 10 s -> 3 s; ten presses 99 s -> 3 s;
+    /state 1.5-4 s -> 2 ms. The 12:10 stall was never reproduced on the real TV with the old code.
+3.  Volume dip, live: unmuted at 10, dipped to 5 at +64 s, back to 10 at +66 s, warning cancelled by
+    activity. Normal delays restored.
+4.  Codecs (docs/codecs.md, photos in tv_round_3_proof):
+      refused: H.264 10-bit; DTS; TrueHD; FLAC inside MP4
+      plays:   H.264 8-bit; HEVC 8 and 10-bit; AV1 8 and 10-bit; VP9; AAC, AC3, EAC3, Opus; FLAC in MKV
+    "Plays" = started, advanced, no warning. The TV was muted, so sound itself is unverified.
+    Your deny list expected HEVC 10-bit, AV1 and VP9 to fail. They do not, so they are not converted.
+    5.2 built (VideoToolbox, cached, 30 GB limit). None of your three films needs it, so I tested with a
+    generated 10-minute H.264 10-bit + DTS clip:
+      subtitles off: starts 8-9 s after Play, from the beginning; no seek or skip until converted
+      subtitles on:  starts the same way; the card then offers "Subtitles ready" (decided later, see ADDENDUM)
+      after conversion: seek and subtitles work
+    Not tested: a real film; automatic next episode into a file that needs converting; FLAC-in-MP4 playback
+    after repackaging; converting when the audio alone is DTS (rule checked, not played).
+5.  Phase 6: NOT RUN. developerMode is 0 and port 26101 is closed.
+
+15:51 FINDING
+Phone and Mac lost each other for one round while the phone still reached the router, so the phone was awake.
+The Mac's Wi-Fi log showed nothing. Cause unknown; logging is in place for the next one.
+
+UNEXPECTED
+- After the 16:51 idle-off the TV was silent at 16:59, then on at 17:01 before anything was sent from here.
+- The TV does not show external subtitles on a stream that is still being made, and refuses Seek there.
+- On the first play after a wake, the TV accepted the stream but never started it (once). The next play,
+  TV awake, worked. Cause not confirmed: if a film fails right after power-on, press Play again.
+- server.log has 19 "connection reset by peer" tracebacks from .85 and .86 on your network (a browser closing
+  a connection). Harmless, left as is.
+
+WHAT CHANGED (commits on main, no remote)
+Server stays responsive with a dead TV; one monitor instead of three loops; 3 s connect cap; UI fixes;
+codec conversion; docs/power.md, docs/codecs.md.
+
+FOR YOU
+- iPhone: delete and re-add the home-screen icon, check the white band at the top is gone.
+- Move the phone to the wall charger.
+
+BLOCKED
+- Phase 6: on the TV open Apps, type 12345, set Developer mode On, Host PC IP 192.168.1.137, then restart the
+  TV. The certificate will also need your Samsung account.
+
+QUESTIONS
+1. With subtitles on, a film that needs converting waits. Would you rather it start at once without them?
+2. Did you, or someone else, turn the TV on between 16:59 and 17:01?
+3. Will you turn on Developer mode for Phase 6?
+
+No secrets included.
+
+ADDENDUM (after your answers)
+- Subtitles: films that need converting start at once without subtitles; the "Subtitles ready" button appears
+  when the finished copy exists and restarts at the current position (checked on the TV, photo in the proof
+  folder: no subtitles before, subtitles after). It never restarts on its own.
+- 16:59: the owner turned the TV on; not an anomaly.
+- The 19 tracebacks were all ConnectionResetError: a browser on 192.168.1.85 (13) and .86 (6) closed the page
+  while the server was answering "tv not on". Fixed: the server no longer logs them (a real error still does).
+- Wi-Fi deploy: sshd for deploys listens on 192.168.1.81:8022 (a second sshd called tvdoor, started by run.sh,
+  which Termux:Boot starts after a reboot). tools/deploy.sh ran with adb removed from the PATH and worked.
+  I could not pull the cable myself, but nothing in the deploy path uses it.
+  Open: an older plain sshd (pid 13600, started 1970 by the clock) is running; I do not know that I started it,
+  so I left it. Tell me if I may stop it.

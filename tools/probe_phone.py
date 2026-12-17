@@ -13,7 +13,7 @@ import sys
 import time
 import urllib.request
 
-PAUSE = os.path.expanduser("~/Library/Caches/tvremote/hello.pause")
+PAUSE = os.path.expanduser("~/Library/Caches/actualcontrol/hello.pause")
 HOST, PORT, SLOTS, EVERY = "192.168.1.81", 8765, 24, 300
 
 

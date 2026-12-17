@@ -1316,7 +1316,7 @@ PAGE = """<!doctype html><html lang=en><meta charset=utf-8>
 <meta name=theme-color content="#0b0d12">
 <link rel=apple-touch-icon sizes=180x180 href=/apple-touch-icon.png>
 <link rel=manifest href=/manifest.json>
-<title>TV Remote</title>
+<title>ActualControl</title>
 <style>
 :root{--bg:#0b0d12;--card:#151922;--card2:#1c2230;--txt:#eef1f7;--dim:#9aa4b8;--blue:#3461d6;--acc:#2b3f70;--red:#ff8a8f;--redbg:#3a1a1e;--ok:#3ecf8e}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -2114,7 +2114,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(ICON)
         elif path == "/manifest.json":
-            self._json(200, {"name": "TV Remote", "short_name": "TV", "start_url": "/",
+            self._json(200, {"name": "ActualControl", "short_name": "ActualControl", "start_url": "/",
                              "display": "standalone", "background_color": "#0b0d12",
                              "theme_color": "#0b0d12"})
         elif path in ("/ytsearch", "/queue/list"):
