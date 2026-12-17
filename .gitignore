@@ -42,4 +42,5 @@ docs/photos/*
 !docs/photos/ambient/
 !docs/photos/music/
 !docs/photos/screen/
+!docs/photos/jellyfin/
 docs/photos/_raw/
