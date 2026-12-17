@@ -182,6 +182,27 @@ def dev_dialog(frame, which):
 CHECKS["devdialog"] = lambda frame, _i: dev_dialog(frame, "aceptar")
 
 
+# Our own Phase 6 app (tv-app/): black screen, a dim clock in the middle, nothing else. Measured on real frames:
+# the app gives bright 0.05, blue 0.08, clock share 0.06-0.08; Settings over it gives bright 0.44, blue 0.53;
+# YouTube 0.40 / 0.54; the Apps page 0.59 / 0.72; the dark standby screen has no clock (share 0).
+CLOCK_BOX = (520, 270, 720, 350)
+
+
+def clock_app(frame, _i):
+    px = list(pixels(frame, (0, 0, W, H)))
+    bright = sum(max(p) > 140 for p in px) / len(px)
+    blue = sum(p[2] > 100 for p in px) / len(px)
+    clock = share(frame, CLOCK_BOX, lambda r, g, b: min(r, g, b) > 150)
+    if bright > 0.9:
+        return "unreadable"                    # washed out
+    if bright < 0.10 and blue < 0.15 and 0.02 < clock < 0.2 and has_text(frame, CLOCK_BOX):
+        return "pass"
+    return "fail"
+
+
+CHECKS["clockapp"] = clock_app
+
+
 def reds(frame, box):
     return sorted(p[0] for p in pixels(frame, box))
 

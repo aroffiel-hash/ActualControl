@@ -5,7 +5,7 @@
   var APP_ID = 'TvRmtBase1.Base';
   var WS_URL = 'ws://192.168.1.81:8765/tvapp';
   var RETURN = 10009, HOLD_MS = 2000;
-  var SYSTEM = /^(MENU|VOLUME_UP|VOLUME_DOWN|VOLUME_MUTE|POWER|HOME|SOURCE|TOOLS|INFO)$/;
+  var SYSTEM = /^(menu|volume|mute|power|home|source|tools|info|search|smarthub|extra)/i;   // Tizen names: Menu, VolumeUp, ...
 
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function tick() {
@@ -25,6 +25,14 @@
     }
   } catch (e) { /* not on a TV (desktop test): nothing to register */ }
 
+  // key code -> name, so the keys the system owns can be told apart and left alone
+  var NAMES = {};
+  try {
+    var all = tizen.tvinputdevice.getSupportedKeys();
+    for (var j = 0; j < all.length; j++) NAMES[all[j].code] = all[j].name;
+  } catch (e) {}
+  function systemKey(e) { return SYSTEM.test(NAMES[e.keyCode] || ''); }
+
   var holdTimer = null;
   function leave() {
     try { tizen.application.getCurrentApplication().exit(); } catch (e) {}
@@ -33,10 +41,12 @@
     if (e.keyCode === RETURN) {
       if (!holdTimer) holdTimer = setTimeout(leave, HOLD_MS);
     }
+    if (systemKey(e)) return;                        // MENU, volume...: the TV handles them
     e.preventDefault(); e.stopPropagation();       // swallow: no action
   }, true);
   document.addEventListener('keyup', function (e) {
     if (e.keyCode === RETURN && holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+    if (systemKey(e)) return;
     e.preventDefault(); e.stopPropagation();
   }, true);
 

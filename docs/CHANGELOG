@@ -26,3 +26,4 @@
 2026-12-16  POST /reboot (2.5 s KEY_POWER hold on the persistent socket). On the real TV it only went to standby, not a reboot; developerMode still 0.
 2026-12-16  eyes.py: Wi-Fi camera path when no USB, devdialog ENTER check (Aceptar must be the lit button). Developer mode dialog accepted: developerMode 1, developerIP 192.168.1.137; /reboot again only reached standby.
 2026-12-16  Phase 6 probe: tv-app/ hello-world (TvRmtBase1.Base) installed over sdb; phone server gets a /tvapp WebSocket (hello + app id), origin guard allows it only from the TV's address.
+2026-12-16  tv-app 1.0.2 (system keys left to the TV), tools/tvapp_install.sh, eyes.py clockapp check. Probe checks 1,3,4,5 pass; check 2 passed a standby cycle, real reboot pending.
