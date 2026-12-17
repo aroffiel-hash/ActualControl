@@ -1,4 +1,4 @@
-<!DOCTYPE html><html><head><meta charset="utf-8"><title>ambient</title>
+<!DOCTYPE html><html><head><base href="../"><meta charset="utf-8"><title>ambient</title>
 <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}</style></head><body>
 <script src="common.js"></script><script src="shader-scene.js"></script>
 <script>
@@ -6,7 +6,7 @@
 // four-colour palette (black, plum, rose, dusty peach). No hue cycling; the bands move about one width per 10 s.
 window.SCENE_NAME = 'plasma';
 try {
-  runShader('precision mediump float; varying vec2 v; uniform float t; uniform vec2 res;\n' +
+  runShader('precision highp float; varying vec2 v; uniform float t; uniform vec2 res;\n' +
   'void main(){\n' +
   '  vec2 p = (v - .5) * vec2(res.x/res.y, 1.) * 4.;\n' +
   '  float T = t * .06;\n' +
@@ -17,6 +17,7 @@ try {
   '  vec3 col = mix(c0, c1, smoothstep(.30, .50, k));\n' +
   '  col = mix(col, c2, smoothstep(.60, .80, k));\n' +
   '  col = mix(col, c3, .35 * smoothstep(.84, .96, k));\n' +
+  '  col += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) - .5) * (2.5/255.) * step(.002, col);\n' +   // dither (interleaved gradient noise, ±1.25 LSB): breaks the 8-bit bands in the dark gradients; pure black stays black
   '  gl_FragColor = vec4(min(col, vec3(.85)), 1.);\n' +
   '}', { scale: 0.5 });
 } catch (e) { sceneError(e.message || e); }

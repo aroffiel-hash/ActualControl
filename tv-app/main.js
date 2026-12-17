@@ -67,13 +67,21 @@
   // A scene is a page in scenes/ shown in a full-screen frame over the clock; keys stay with this page (the frame
   // never takes focus). Brightness is a CSS filter on the frame. Each scene reports fps every 5 s; it goes to the phone.
   var frame = document.getElementById('scene'), current = '';
+  var musicReady = false, musicQueue = [];
   function command(c) {
+    if (c.music) {       // Music mode: commands go to the music page, held until it says it is ready
+      if (current.split('?')[0] !== 'music') return send('err:music command with no music scene');
+      if (!musicReady) { musicQueue.push(c); return; }
+      return frame.contentWindow.postMessage(c, '*');
+    }
     if (c.bright !== undefined) frame.style.filter = 'brightness(' + Math.max(0.05, Math.min(1, +c.bright)) + ')';
     if (c.scene === undefined) return send('ok:bright ' + c.bright);
     if (!c.scene) { frame.src = 'about:blank'; frame.style.display = 'none'; current = ''; return send('scene:'); }
     if (!/^[a-z]+$/.test(c.scene)) return send('err:bad scene');
-    current = c.scene + (c.q ? '?' + c.q : '');
-    frame.src = (c.scene === 'bench' ? 'bench/index' : 'scenes/' + c.scene) + '.html' + (c.q ? '?' + c.q : '');
+    if (current && current === c.scene + (c.q ? '?' + c.q : '')) return send('scene:' + current);   // already showing
+    current = c.scene + (c.q ? '?' + c.q : ''); musicReady = false; musicQueue = [];
+    // scenes/music/index.html hosts every visualizer; each ambient scene is one page in scenes/ambient/ (see scenes/manifest.json)
+    frame.src = (c.scene === 'bench' ? 'bench/index' : c.scene === 'music' ? 'scenes/music/index' : 'scenes/ambient/' + c.scene) + '.html' + (c.q ? '?' + c.q : '');
     frame.style.display = 'block';
     document.body.focus();
     send('scene:' + current);
@@ -83,5 +91,7 @@
     if (d.kind === 'scene-stat') send('stat:' + JSON.stringify(d));
     else if (d.kind === 'scene-error') send('err:' + d.msg);
     else if (d.kind === 'bench') send('bench:' + JSON.stringify(d));
+    else if (d.kind === 'music') send('music:' + JSON.stringify(d));
+    else if (d.kind === 'music-ready') { musicReady = true; while (musicQueue.length) frame.contentWindow.postMessage(musicQueue.shift(), '*'); send('music:' + JSON.stringify({ state: 'ready', sr: d.sr })); }
   });
 })();

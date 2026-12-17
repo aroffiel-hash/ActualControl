@@ -1,0 +1,22 @@
+<!DOCTYPE html><html><head><base href="../"><meta charset="utf-8"><title>music</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden;cursor:none}
+#c{position:absolute;left:0;top:0;width:100%;height:100%;image-rendering:auto}
+#ov{position:absolute;left:3vw;bottom:3vh;color:#fff;opacity:.45;font:300 2.6vh sans-serif;max-width:70vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:none}</style></head>
+<body><canvas id="c"></canvas><div id="ov"></div>
+<!-- Music mode (round 6): player + analyser + visualizers. Original (ActualControl), no vendored code.
+     ?vis=milk|alchemy|dotplane|bars|battery|ambience &preset=n -->
+<script src="common.js"></script>
+<script>
+// The visualizer modules come from scenes/manifest.json (one file each), written in during parsing so they run in order
+// before the engine picks one. If the manifest cannot be read, the built-in list below is used.
+(function () {
+  var files = ['music/engine.js', 'music/feedback.js', 'music/milkdrop.js', 'music/alchemy.js', 'music/dotplane.js', 'music/bars.js', 'music/battery.js', 'music/ambience.js'];
+  try {
+    var x = new XMLHttpRequest(); x.open('GET', 'manifest.json', false); x.send();
+    var m = JSON.parse(x.responseText).music, v = m.visualizers;
+    files = m.lib.concat(Object.keys(v).map(function (k) { return v[k].file; }));
+  } catch (e) {}
+  files.forEach(function (f) { document.write('<script src="' + f + '"><\/script>'); });
+})();
+</script>
+</body></html>

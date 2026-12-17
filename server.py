@@ -252,7 +252,7 @@ def app_color(key):
     return "#9aa4b8"
 
 
-ICONS = {"power": "<path d=\"M12 3v8\"/><path d=\"M6.4 6.6a8 8 0 1 0 11.2 0\"/>", "minus": "<path d=\"M5 12h14\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "volume-off": "<path d=\"M11 5 6 9H3v6h3l5 4V5z\"/><path d=\"m16 9 5 6M21 9l-5 6\"/>", "movie": "<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"M7 5v14M17 5v14M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4\"/>", "moon": "<path d=\"M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z\"/>", "ball": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"m12 8 3.5 2.5-1.3 4.1H9.8L8.5 10.5z\"/><path d=\"M12 3v5M15.5 10.5 20 9M14.2 14.6l2.6 3.7M9.8 14.6l-2.6 3.7M8.5 10.5 4 9\"/>", "bed": "<path d=\"M3 18V7M3 14h18v4M21 14v-2a3 3 0 0 0-3-3h-7v5\"/><circle cx=\"7\" cy=\"11\" r=\"1.6\"/>", "refresh": "<path d=\"M20 11a8 8 0 0 0-14.5-4.5L4 8\"/><path d=\"M4 4v4h4\"/><path d=\"M4 13a8 8 0 0 0 14.5 4.5L20 16\"/><path d=\"M20 20v-4h-4\"/>", "spinner": "<path d=\"M12 3a9 9 0 1 0 9 9\"/>", "wave": "<path d=\"M3 9c3-3 6 3 9 0s6-3 9 0\"/><path d=\"M3 15c3-3 6 3 9 0s6-3 9 0\"/>", "flow": "<path d=\"M4 18c4 0 4-12 8-12s4 12 8 12\"/><path d=\"M4 12h3M17 12h3\"/>", "stop": "<rect x=\"6\" y=\"6\" width=\"12\" height=\"12\" rx=\"2\"/>"}
+ICONS = {"power": "<path d=\"M12 3v8\"/><path d=\"M6.4 6.6a8 8 0 1 0 11.2 0\"/>", "minus": "<path d=\"M5 12h14\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "volume-off": "<path d=\"M11 5 6 9H3v6h3l5 4V5z\"/><path d=\"m16 9 5 6M21 9l-5 6\"/>", "movie": "<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"M7 5v14M17 5v14M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4\"/>", "moon": "<path d=\"M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z\"/>", "ball": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"m12 8 3.5 2.5-1.3 4.1H9.8L8.5 10.5z\"/><path d=\"M12 3v5M15.5 10.5 20 9M14.2 14.6l2.6 3.7M9.8 14.6l-2.6 3.7M8.5 10.5 4 9\"/>", "bed": "<path d=\"M3 18V7M3 14h18v4M21 14v-2a3 3 0 0 0-3-3h-7v5\"/><circle cx=\"7\" cy=\"11\" r=\"1.6\"/>", "refresh": "<path d=\"M20 11a8 8 0 0 0-14.5-4.5L4 8\"/><path d=\"M4 4v4h4\"/><path d=\"M4 13a8 8 0 0 0 14.5 4.5L20 16\"/><path d=\"M20 20v-4h-4\"/>", "spinner": "<path d=\"M12 3a9 9 0 1 0 9 9\"/>", "wave": "<path d=\"M3 9c3-3 6 3 9 0s6-3 9 0\"/><path d=\"M3 15c3-3 6 3 9 0s6-3 9 0\"/>", "flow": "<path d=\"M4 18c4 0 4-12 8-12s4 12 8 12\"/><path d=\"M4 12h3M17 12h3\"/>", "stop": "<rect x=\"6\" y=\"6\" width=\"12\" height=\"12\" rx=\"2\"/>", "star": "<path d=\"m12 3 2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z\"/>"}
 
 
 POOL = concurrent.futures.ThreadPoolExecutor(6)
@@ -301,7 +301,7 @@ def update_config(new):
             rows.append({"time": clock(r["time"]), "action": r["action"], "days": r["days"]})
         out["schedules"] = rows
     for k, low, high, what in (("idle_off_minutes", 0, 600, "idle minutes"), ("paused_off_minutes", 0, 600, "paused minutes"),
-                               ("ambient_off_minutes", 0, 600, "ambient minutes"),
+                               ("ambient_off_minutes", 0, 600, "ambient minutes"), ("ambient_rotate_minutes", 0, 240, "scene minutes"),
                                ("idle_warn_seconds", 10, 600, "warning seconds")):
         if k in new:
             if type(new[k]) is not int or not low <= new[k] <= high:
@@ -664,8 +664,13 @@ def idle_step(now):
     # a paused film left behind another app is not what is being watched
     paused = transport == "PAUSED_PLAYBACK" and not shown
     IDLE["paused"] = (now if IDLE["paused"] is None else IDLE["paused"]) if paused else None
+    if not shown and music_playing():
+        IDLE.update(since=now, paused=None, warned=None, why="music playing")
+        return False
     if paused:
         case, limit, start = "movie paused", CONFIG["paused_off_minutes"] * 60, max(IDLE["paused"], IDLE["since"])
+    elif not shown and TVAPP["clients"] and TVAPP["scene"].split("?")[0] == "music":
+        case, limit, start = "music paused", CONFIG["app_idle_hours"] * 3600, IDLE["since"]     # the normal app rule
     elif not shown and ambient_running():
         # an ambient scene is "nothing playing": it may run for its own limit, then the TV goes off as usual
         case, limit, start = "ambient scene", CONFIG.get("ambient_off_minutes", 120) * 60, max(IDLE["since"], TVAPP["scene_since"] or 0)
@@ -1379,6 +1384,15 @@ svg.ic{width:16px;height:16px;vertical-align:-3px;margin-right:4px;fill:none;str
 .pre button small{display:block;font-weight:400;font-size:11px;color:var(--dim);margin-top:4px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pre button.on,.timers button.on{border-color:var(--ok);box-shadow:0 0 12px #3ecf8e44}
 .pre button.off small{color:#c9787d}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.tile{display:flex;flex-direction:column;gap:5px;padding:5px 5px 8px;font-size:13px;font-weight:600;border:2px solid transparent;min-width:0}
+.tile img,.vchip img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;background:#000;display:block}
+.vchips{display:flex;gap:8px;overflow-x:auto;padding:4px 2px 6px;scrollbar-width:none}.vchips::-webkit-scrollbar{display:none}
+.vchip{flex:none;width:92px;display:flex;flex-direction:column;gap:4px;padding:4px 4px 6px;font-size:12px;border:2px solid transparent}
+.vchip img{border-radius:7px}.pchip{flex:none;padding:7px 12px;font-size:13px;border:2px solid transparent}
+.tile.now,.vchip.now,.pchip.now{border-color:var(--ok);box-shadow:0 0 16px #3ecf8e44}
+#scrline{font-weight:600}#scrd[open] #scrline{color:var(--ok)}
+#mu{border-top:1px solid #ffffff14;margin-top:12px;padding-top:6px}
 .chip{display:none;font-size:11px;color:var(--ok);font-weight:600}.pre button.on .chip{display:block}
 .seg{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;background:#0f121a;border-radius:14px;padding:4px}
 .seg button{border-radius:11px;border:2px solid transparent;padding:10px 0}
@@ -1471,6 +1485,7 @@ svg.ic{width:16px;height:16px;vertical-align:-3px;margin-right:4px;fill:none;str
  <div class=sub id=mvmsg></div>
 </div>
 
+<!--SCREEN-->
 <div class="card timers">
  <div class=tl><span>Sleep</span><span id=sl></span></div>
  <div class=seg>
@@ -1484,7 +1499,7 @@ svg.ic{width:16px;height:16px;vertical-align:-3px;margin-right:4px;fill:none;str
  </div>
 </div>
 
-<!--AMBIENT--><div class=sec>Send to TV</div>
+<div class=sec>Send to TV</div>
 <div class=card>
  <div class=line><input type=url id=yt placeholder="Paste a link"><button id=ytgo>Play</button></div>
  <div class=line><input type=text id=tx placeholder="Type into a TV search box"><button id=txgo>Send</button></div>
@@ -1711,12 +1726,24 @@ $('idle').onchange=()=>save({idle_off_minutes:Math.round(Number($('idle').value|
 $('i_app').onchange=()=>save({app_idle_hours:Number($('i_app').value||0)});
 $('i_paused').onchange=()=>save({paused_off_minutes:Math.round(Number($('i_paused').value||0))});
 $('i_amb').onchange=()=>save({ambient_off_minutes:Math.round(Number($('i_amb').value||0))});
-// Ambient: a tile starts its scene in our TV app (launched if needed); Stop brings the previous app back
-all('#amb button[data-amb]',b=>b.onclick=async()=>{
-  const a=b.dataset.amb;say(a==='off'?'Stopping…':'Starting '+b.firstChild.nextSibling.textContent.trim()+'…',false,8000);
-  try{const j=await (await fetch('/ambient/'+a,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bright:Number($('ambb').value)})})).json();
-    say(j.msg,!j.ok)}catch(e){say('No answer from the phone',true)}});
-if($('ambb'))$('ambb').onchange=async()=>{try{const j=await (await fetch('/ambient/bright/'+$('ambb').value,{method:'POST'})).json();if(!j.ok)say(j.msg,true)}catch(e){}};
+// Screen: a tile starts its scene in our TV app (launched if needed); tapping the active one brings the previous app back.
+// The card opens by itself when the TV app comes to the front and folds to its status line when it leaves.
+if($('scr')){
+  let sfront=null;
+  window.spoll=async()=>{if(document.hidden)return;try{const j=await (await fetch('/screen/state')).json();
+    $('scrline').textContent=j.line;
+    if(j.front!==sfront){sfront=j.front;$('scrd').open=j.front}
+    all('#amb .tile',b=>b.classList.toggle('now',j.front&&b.dataset.amb===j.scene));
+    if(document.activeElement!==$('ambb'))$('ambb').value=j.bright;
+    if(document.activeElement!==$('ambrot'))$('ambrot').value=String(j.rotate)}catch(e){}};
+  setInterval(spoll,3000);spoll();
+  all('#amb .tile',b=>b.onclick=async()=>{const on=b.classList.contains('now'),a=on?'off':b.dataset.amb;
+    say(on?'Going back…':'Starting '+b.textContent.trim()+'…',false,8000);
+    try{const j=await (await fetch('/ambient/'+a,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bright:Number($('ambb').value)})})).json();
+      say(j.msg,!j.ok);spoll()}catch(e){say('No answer from the phone',true)}});
+  $('ambb').onchange=async()=>{try{const j=await (await fetch('/ambient/bright/'+$('ambb').value,{method:'POST'})).json();if(!j.ok)say(j.msg,true)}catch(e){}};
+  $('ambrot').onchange=()=>save({ambient_rotate_minutes:Number($('ambrot').value)});
+}
 $('i_all').onchange=()=>save({apps_complete:$('i_all').checked});
 $('i_warn').onchange=()=>save({idle_warn:$('i_warn').checked});
 $('s_add').onclick=()=>{if(!$('s_time').value){say('Pick a time',true);return}
@@ -1882,18 +1909,120 @@ setInterval(loadQueue,5000);loadQueue();
 """
 
 
-# Ambient tiles on the remote: only the scenes the owner picked from the Phase 6b photos (empty = no section).
-AMBIENT_TILES = []      # e.g. [("ink", "Ink", "slow ink clouds", "wave")]
+# Ambient tiles on the remote: only the scenes the owner picked from the Phase 6b photos (round 6: Ink, Lava lamp, Stars;
+# Interference and Trails join if their re-tests pass, Fluid only if the owner likes its photo).
+MUSIC_HTML = """<div id=mu>
+ <div class=sub>Music</div>
+ <div class=line><input type=search id=mus placeholder="YouTube link or search" enterkeyhint=go aria-label="YouTube link or search"><button id=musgo>Go</button></div>
+ <div id=mures></div>
+ <div id=munow class=res hidden><img id=muimg alt=""><div><b id=mutitle></b><span id=mustate></span></div></div>
+ <div class="row c4" style="margin-top:10px"><button id=muprev aria-label=Previous>Prev</button><button id=muplay>Play</button><button id=munext aria-label=Next>Next</button><button id=muleave>Leave</button></div>
+ <div class=line><span id=mut style="flex:none">0:00</span><input type=range id=museek min=0 max=100 step=1 value=0 style="flex:1" aria-label=Position><span id=mud style="flex:none">0:00</span></div>
+ <div class=line><span>Volume</span><input type=range id=muvol min=0 max=100 step=5 value=80 aria-label="Music volume"></div>
+ <div class=sub style="margin-top:10px">Visualizer</div>
+ <div class=vchips id=muchips><!--VCHIPS--></div>
+ <div class=vchips id=mupre hidden></div>
+ <div class=line><span>Change every</span><select id=murot aria-label="Change visualizer every"><option value=0>never</option><option value=1>1 min</option><option value=2>2 min</option><option value=5>5 min</option><option value=10>10 min</option></select></div>
+ <div class=line><span>Change on big beats</span><input type=checkbox id=mubeat checked></div>
+ <div class=line><span>Title on screen</span><input type=checkbox id=muov checked></div>
+ <details id=muqd><summary>Queue <span id=muqn class=sub></span></summary><div id=muq></div></details>
+ <details id=mulibd><summary>Phone and Mac files</summary><div id=mulib></div></details>
+</div>
+
+"""
+
+MUSIC_JS = r"""
+if($('mu')){
+const mclock=s=>{s=Math.max(0,Math.floor(s||0));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+const mcmd=async o=>{try{const j=await (await fetch('/music/cmd',{method:'POST',body:JSON.stringify(o)})).json();if(!j.ok||o.op==='add'||o.op==='jump')say(j.msg,!j.ok,2500);if(j.music)mshow(j.music);return j}catch(e){say('Server offline',true)}};
+let mst=null,mseeking=false,mpre='';
+function mshow(j){
+  mst=j;const now=j.now,tv=j.tv||{};
+  $('munow').hidden=!now;
+  if(now){$('mutitle').textContent=(now.title||'');const im=$('muimg');im.hidden=!now.thumb;if(now.thumb)im.src='https://i.ytimg.com/vi/'+now.thumb+'/mqdefault.jpg';
+    const st=!j.on_tv?'not on the TV':tv.state==='buffering'?'loading…':tv.state||'';
+    $('mustate').textContent=[st,now.state==='starting'?'getting the audio…':now.state==='error'?(now.msg||'error'):''].filter(Boolean).join(' · ')}
+  $('muplay').textContent=tv.state==='playing'?'Pause':'Play';
+  const dur=tv.dur||(now&&now.duration)||0;$('mud').textContent=mclock(dur);$('mut').textContent=mclock(tv.t);
+  if(!mseeking){$('museek').max=Math.max(1,Math.round(dur));$('museek').value=Math.round(tv.t||0)}
+  if(document.activeElement!==$('muvol'))$('muvol').value=j.volume;
+  const onTv=j.on_tv&&j.tv&&j.tv.state;
+  all('#muchips .vchip',b=>b.classList.toggle('now',!!onTv&&b.dataset.vis===j.vis));
+  const pv=mpre||j.vis,ps=j.visualizers[pv]||[],pb=$('mupre');
+  if(pb.dataset.v!==pv+'|'+ps.join()){pb.dataset.v=pv+'|'+ps.join();pb.textContent='';
+    ps.forEach((p,i)=>{const b=document.createElement('button');b.className='pchip';b.textContent=p;b.dataset.i=i;b.onclick=()=>mcmd({op:'vis',name:pv,preset:i});pb.append(b)})}
+  all('#mupre .pchip',b=>b.classList.toggle('now',pv===j.vis&&Number(b.dataset.i)===j.preset));
+  pb.hidden=!(mpre&&ps.length>1);
+  $('murot').value=String(j.rotate);$('muov').checked=j.overlay;$('mubeat').checked=j.beat;
+  $('muqn').textContent=j.queue.length?'('+j.queue.length+')':'';
+  const box=$('muq');box.textContent='';
+  j.queue.forEach(q=>{const d=row(q.title,(q.n===j.index?'▶ now · ':'')+(q.duration?dur(q.duration):'')+(q.job&&q.job!=='done'?' '+q.job:''),q.thumb,[['Remove',()=>mcmd({op:'remove',n:q.n})]]);
+    d.onclick=()=>mcmd({op:'jump',n:q.n});box.append(d)});
+  if(j.queue.length){const c=document.createElement('button');c.textContent='Clear the queue';c.onclick=()=>mcmd({op:'clear'});box.append(c)}
+}
+async function mpoll(){if(document.hidden)return;try{mshow(await (await fetch('/music/state')).json())}catch(e){}}
+setInterval(mpoll,2000);mpoll();
+const playing=()=>mst&&mst.now&&mst.tv&&['playing','buffering'].includes(mst.tv.state);
+const madd=(o,label)=>mcmd(Object.assign({op:'add',play:!playing()},o)).then(()=>{if(label)say(label,false)});
+async function mgo(){
+  const v=$('mus').value.trim();if(!v)return;$('mus').blur();
+  if(/youtu\.?be/.test(v)){say(playing()?'Adding…':'Getting the audio…',false,20000);await madd({url:v});$('mus').value='';return}
+  say('Searching…',false,45000);
+  try{const j=await (await fetch('/ytsearch?q='+encodeURIComponent(v))).json();
+    if(!j.ok){say(j.msg||'search failed (is the Mac awake?)',true);return}
+    clearWork();const box=$('mures');box.textContent='';
+    j.results.forEach(r=>box.append(row(r.title,[r.channel,dur(r.duration)].filter(Boolean).join(' · '),r.id,
+      [['Play',()=>mcmd({op:'add',play:true,url:'https://youtu.be/'+r.id,title:r.title,duration:r.duration})],
+       ['+',()=>mcmd({op:'add',url:'https://youtu.be/'+r.id,title:r.title,duration:r.duration})]])))}
+  catch(e){say('Server offline',true)}
+}
+$('musgo').onclick=mgo;$('mus').onkeydown=e=>{if(e.key==='Enter')mgo()};
+$('muplay').onclick=()=>mcmd({op:'toggle'});$('munext').onclick=()=>mcmd({op:'next'});$('muprev').onclick=()=>mcmd({op:'prev'});
+$('muleave').onclick=()=>mcmd({op:'leave'});
+$('museek').oninput=()=>{mseeking=true;$('mut').textContent=mclock($('museek').value)};
+$('museek').onchange=()=>{mcmd({op:'seek',t:Number($('museek').value)});setTimeout(()=>mseeking=false,2500)};
+$('muvol').onchange=()=>mcmd({op:'opts',volume:Number($('muvol').value)});
+// a chip picks its visualizer; one with presets (Milkdrop, Alchemy, Dot Plane) also opens their list, a second tap folds it
+all('#muchips .vchip',b=>b.onclick=()=>{const v=b.dataset.vis,n=((mst&&mst.visualizers[v])||[]).length;
+  if(mst&&mst.vis===v){mpre=(n>1&&mpre!==v)?v:'';mshow(mst);return}
+  mpre=n>1?v:'';mcmd({op:'vis',name:v,preset:0})});
+$('murot').onchange=()=>mcmd({op:'opts',rotate:Number($('murot').value)});
+$('muov').onchange=()=>mcmd({op:'opts',overlay:$('muov').checked});
+$('mubeat').onchange=()=>mcmd({op:'opts',beat:$('mubeat').checked});
+$('mulibd').ontoggle=async()=>{if(!$('mulibd').open)return;const box=$('mulib');box.textContent='Loading…';
+  try{const j=await (await fetch('/music/library')).json();box.textContent='';
+    const add=(name,sub,o)=>box.append(row(name,sub,null,[['Play',()=>mcmd(Object.assign({op:'add',play:true,title:name},o))],['+',()=>mcmd(Object.assign({op:'add',title:name},o))]]));
+    j.phone.forEach(f=>add(f.name,'phone',{phone:f.key}));j.mac.forEach(f=>add(f.name,'Mac',{mac:f.id}));
+    if(!j.phone.length&&!j.mac.length)box.textContent=j.mac_on?'No music files found':'No files on the phone, and the Mac is not sharing'}
+  catch(e){box.textContent='Server offline'}};
+}
+"""
 
 
-def ambient_section():
-    if not AMBIENT_TILES:
-        return ""
-    tiles = "".join(f'<button data-amb={k}><svg class=ic viewBox="0 0 24 24"><!--ic:{ic}--></svg>{html.escape(n)}<small>{html.escape(sub)}</small><span class=chip>On</span></button>'
-                    for k, n, sub, ic in AMBIENT_TILES)
-    return ('<div class=sec>Ambient</div>\n<div class=card id=amb>\n <div class="row c3 pre">' + tiles +
-            '<button data-amb=off><svg class=ic viewBox="0 0 24 24"><!--ic:stop--></svg>Stop<small>back to the app</small></button></div>\n'
-            ' <div class=line><span>Brightness</span><input type=range id=ambb min=10 max=100 step=5 value=100 aria-label="Ambient brightness"></div>\n</div>\n\n')
+def thumb_url(name):
+    """A tile picture from thumbs/ (deploy.sh copies assets/thumbs there), versioned so the phone's cache stays right."""
+    try:
+        v = int(os.path.getmtime(os.path.join(HERE, "thumbs", name + ".jpg")))
+    except OSError:
+        v = 0
+    return f"/thumb/{name}.jpg?v={v}"
+
+
+def screen_section():
+    """Everything our TV app draws, in one card: ambient tiles, brightness, rotation, then the music player.
+    The tiles come from config.json "screen" (seeded from screen.default.json); scene ids from scenes/manifest.json."""
+    t = screen_tiles()
+    img = lambda k: f'<img src="{thumb_url(k)}" alt="" loading=lazy>'
+    amb = "".join(f'<button class=tile data-amb="{html.escape(x["scene"])}">{img(x.get("thumb", x["scene"]))}<span>{html.escape(x["name"])}</span></button>'
+                  for x in t["ambient"])
+    chips = "".join(f'<button class=vchip data-vis="{html.escape(x["vis"])}">{img(x.get("thumb", x["vis"]))}<span>{html.escape(x["name"])}</span></button>'
+                    for x in t["visualizers"])
+    rot = "".join(f"<option value={m}>{'never' if not m else f'{m} min'}</option>" for m in (0, 10, 20, 30, 60))
+    return ('<div class=sec>Screen</div>\n<div class=card id=scr><details id=scrd><summary><span id=scrline>Screen</span></summary>\n'
+            f' <div class=tiles id=amb>{amb}</div>\n'
+            ' <div class=line><span>Brightness</span><input type=range id=ambb min=10 max=100 step=5 value=100 aria-label="Screen brightness"></div>\n'
+            f' <div class=line><span>Rotate scenes</span><select id=ambrot aria-label="Rotate scenes every">{rot}</select></div>\n'
+            + MUSIC_HTML.replace("<!--VCHIPS-->", chips) + '</details></div>\n')
 
 
 def render_page():
@@ -1905,8 +2034,8 @@ def render_page():
                      for k, (label, _) in listed.items())
     page = PAGE
     for mark, text in (("<!--APPS-GRID-->", grid), ("<!--APPS-VOLUME-->", volume), ("/*APP-KEYS*/[]", json.dumps(list(listed))),
-                       ("<!--SEARCH-->", SEARCH_HTML), ("<!--QR-->", QR_SVG), ("<!--QUEUE-URL-->", QUEUE_URL), ("/*SEARCH-JS*/", SEARCH_JS),
-                       ("<!--AMBIENT-->", ambient_section())):
+                       ("<!--SEARCH-->", SEARCH_HTML), ("<!--QR-->", QR_SVG), ("<!--QUEUE-URL-->", QUEUE_URL), ("/*SEARCH-JS*/", SEARCH_JS + MUSIC_JS),
+                       ("<!--SCREEN-->", screen_section())):
         page = page.replace(mark, text)
     return re.sub(r"<!--ic:([a-z-]+)-->", lambda m: ICONS[m[1]], page)
 
@@ -2048,49 +2177,414 @@ TVAPP = {"clients": 0, "last": None, "log": collections.deque(maxlen=50), "socks
          "scene": "", "scene_since": None, "bright": 1.0, "prev_app": None, "errors": collections.deque(maxlen=20),
          "bench": collections.deque(maxlen=200)}
 TVAPP_LOCK = threading.Lock()
-AMBIENT_SCENES = ("fluid", "field", "ink", "plasma", "lava", "trails", "stars", "bench")
+AMBIENT_SCENES = ("fluid", "field", "ink", "plasma", "lava", "trails", "stars", "bench", "music")
 
 
-# ---------- Music (Phase 6c): YouTube audio resolved on the phone, played by the TV app's <audio> ----------
+# ---------- Music (round 6): YouTube, phone or Mac audio cut into 10 s FLAC segments for the TV app ----------
+# The TV app cannot analyse an <audio> element (round 5), so it decodes segments itself and plays them back to back.
+# WAV (16-bit PCM), not AAC: each AAC segment decodes with its own encoder delay, which leaves a gap or click at every
+# join; PCM joins are sample-exact. Not FLAC either: this TV took 11.5 s to decode one 10 s FLAC segment and failed on
+# the rest ("Unable to decode audio data"). PCM is 1.7 MB per segment, nothing on the LAN. ffmpeg's segment muxer writes a list of finished
+# segments as it goes; the TV may fetch any listed one while the rest are still being cut.
 MUSIC_DIR = os.path.expanduser("~/tv/music")
-MUSIC = {"items": {}}
-YT_ID = re.compile(r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|live/)|youtu\.be/)([A-Za-z0-9_-]{11})")
+SEG_DIR = os.path.join(MUSIC_DIR, "segw")
+PHONE_MUSIC = [MUSIC_DIR, os.path.expanduser("~/storage/shared/Music")]     # the second exists once termux-setup-storage is allowed
+AUDIO_EXT = (".mp3", ".m4a", ".aac", ".flac", ".wav", ".ogg", ".opus", ".webm")
+YT_ID = re.compile(r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|live/)|youtu\.be/|music\.youtube\.com/watch\?v=)([A-Za-z0-9_-]{11})")
+MUSIC = {"queue": [], "index": -1, "jobs": {}, "tv": {}, "tv_at": 0, "vis": "milk", "preset": 0, "rotate": 0, "overlay": True,
+         "volume": 80, "beat": True, "asked": None, "rate": 44100, "decoder": "js", "latency": collections.deque(maxlen=20), "items": {}}
+MUSIC_LOCK = threading.Lock()
 
 
-def music_resolve(url):
-    """yt-dlp bestaudio (AAC in m4a when YouTube offers it, which plays as is); anything else is transcoded to AAC."""
-    m = YT_ID.search(url or "")
-    if not m:
-        return False, "not a YouTube link", None
-    vid, t0 = m[1], time.time()
-    os.makedirs(MUSIC_DIR, exist_ok=True)
-    done = [f for f in os.listdir(MUSIC_DIR) if f.startswith(vid + ".") and f.endswith((".m4a", ".mp3"))]
-    if done:
-        item = MUSIC["items"].get(vid) or {"id": vid, "file": done[0], "title": vid}
-        return True, "cached", dict(item, seconds=round(time.time() - t0, 2), cached=True)
+def phone_songs():
+    found = {}
+    for root in PHONE_MUSIC:
+        if not os.path.isdir(root):
+            continue
+        for base, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if not d.startswith(".") and os.path.join(base, d) != SEG_DIR and base[len(root):].count(os.sep) < 2]
+            for f in files:
+                if f.lower().endswith(AUDIO_EXT) and not f.startswith("."):
+                    p = os.path.join(base, f)
+                    found["ph-" + hashlib.sha1(p.encode()).hexdigest()[:12]] = p
+    return found
+
+
+def music_item(body):
+    """A queue entry from what the page sent: {url} (YouTube), {phone: key} or {mac: id}, with optional title/duration."""
+    if body.get("url"):
+        m = YT_ID.search(str(body["url"]))
+        if not m:
+            return None, "not a YouTube link"
+        return {"key": "yt-" + m[1], "kind": "yt", "ref": m[1], "title": str(body.get("title") or "")[:200] or "YouTube " + m[1],
+                "duration": body.get("duration"), "thumb": m[1]}, "ok"
+    if body.get("phone"):
+        p = phone_songs().get(str(body["phone"]))
+        if not p:
+            return None, "no such file on the phone"
+        return {"key": body["phone"], "kind": "phone", "ref": p, "title": os.path.splitext(os.path.basename(p))[0][:200]}, "ok"
+    if body.get("mac") and re.fullmatch(r"[0-9a-f]{12}", str(body["mac"])):
+        return {"key": "mac-" + body["mac"], "kind": "mac", "ref": body["mac"], "title": str(body.get("title") or "Mac file")[:200]}, "ok"
+    return None, "nothing to play"
+
+
+def seg_list(key):
+    """Finished segments from ffmpeg's list: [(file, start, end)]."""
+    rows = []
     try:
-        r = subprocess.run([sys.executable, "-m", "yt_dlp", "--js-runtimes", "node", "-f", "bestaudio[ext=m4a]/bestaudio", "--no-playlist", "--no-progress",
-                            "-o", os.path.join(MUSIC_DIR, vid + ".%(ext)s"), "--print", "after_move:filepath", "--print", "title",
-                            "--print", "duration", "--no-simulate", "https://www.youtube.com/watch?v=" + vid],
-                           capture_output=True, text=True, timeout=300)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return False, f"yt-dlp failed: {type(e).__name__}", None
-    lines = [l for l in r.stdout.splitlines() if l.strip()]
-    if r.returncode or len(lines) < 3:
-        return False, "yt-dlp: " + (r.stderr.strip().splitlines() or ["no output"])[-1][:200], None
-    title, duration, fpath = lines[0], lines[1], lines[-1]
-    t_dl = time.time() - t0
-    if not fpath.endswith((".m4a", ".mp3")):
-        out = os.path.join(MUSIC_DIR, vid + ".m4a")
-        c = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", fpath, "-vn", "-c:a", "aac", "-b:a", "160k", out], capture_output=True, text=True, timeout=600)
-        if c.returncode:
-            return False, "ffmpeg: " + c.stderr.strip()[-200:], None
-        os.remove(fpath)
-        fpath = out
-    item = {"id": vid, "file": os.path.basename(fpath), "title": title[:200], "duration": duration,
-            "download_s": round(t_dl, 2), "seconds": round(time.time() - t0, 2), "bytes": os.path.getsize(fpath)}
-    MUSIC["items"][vid] = item
-    return True, "ready", item
+        with open(os.path.join(SEG_DIR, key, "list.csv")) as f:
+            for line in f:
+                parts = line.strip().split(",")
+                if len(parts) >= 3:
+                    rows.append((parts[0], float(parts[1]), float(parts[2])))
+    except (OSError, ValueError):
+        pass
+    return rows
+
+
+def music_info(key):
+    job = MUSIC["jobs"].get(key, {})
+    rows = seg_list(key)
+    done = os.path.exists(os.path.join(SEG_DIR, key, "done"))
+    return {"ok": True, "key": key, "count": len(rows), "starts": [r[1] for r in rows], "done": done, "state": job.get("state", "done" if done else "none"),
+            "duration": job.get("duration") or (rows[-1][2] if done and rows else None), "msg": job.get("msg"), "title": job.get("title")}
+
+
+def music_source(item, job):
+    """(input for ffmpeg, extra ffmpeg args): a direct URL from the Mac (fast) or from yt-dlp here (slow), or a file."""
+    if item["kind"] == "phone":
+        return item["ref"], []
+    if item["kind"] == "mac":
+        if not movie_ctl.HOST["base"]:
+            raise RuntimeError("the Mac is not sharing")
+        return movie_ctl.HOST["base"] + "/a/" + item["ref"], []
+    try:
+        r = movie_ctl.mac("/api/audiourl?id=" + item["ref"], timeout=40)
+        if r.get("ok"):
+            job.update(via="mac", title=r.get("title"), duration=r.get("duration"))
+            return r["url"], []
+        job["mac_msg"] = r.get("msg")
+    except Exception as e:           # Mac asleep or not sharing: the phone does it itself
+        job["mac_msg"] = str(e)[:120]
+    import yt_dlp           # imported here: 2 s and 40 MB that only Music needs
+    opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "format": "bestaudio[ext=m4a]/bestaudio", "js_runtimes": {"node": {}}}
+    with yt_dlp.YoutubeDL(opts) as y:
+        info = y.extract_info("https://www.youtube.com/watch?v=" + item["ref"], download=False)
+    job.update(via="phone", title=info.get("title"), duration=info.get("duration"))
+    hdr = "".join(f"{k}: {v}\r\n" for k, v in (info.get("http_headers") or {}).items())
+    return info["url"], ["-headers", hdr] if hdr else []
+
+
+def music_prepare(item):
+    """Start cutting an item into segments (once). Returns the job."""
+    key = item["key"]
+    with MUSIC_LOCK:
+        job = MUSIC["jobs"].get(key)
+        if job and (job["state"] in ("starting", "cutting") or (job["state"] == "done" and music_rate_of(key) == MUSIC["rate"])):
+            return job
+        if os.path.exists(os.path.join(SEG_DIR, key, "done")) and music_rate_of(key) == MUSIC["rate"]:
+            job = MUSIC["jobs"][key] = dict(MUSIC["jobs"].get(key) or {}, state="done", t0=time.time(), cached=True)
+            return job
+        job = MUSIC["jobs"][key] = {"state": "starting", "t0": time.time(), "title": item.get("title"), "duration": item.get("duration")}
+
+    def run():
+        d = os.path.join(SEG_DIR, key)
+        try:
+            music_prune()
+            if os.path.isdir(d):
+                for f in os.listdir(d):
+                    os.remove(os.path.join(d, f))
+            os.makedirs(d, exist_ok=True)
+            src, extra = music_source(item, job)
+            rate = MUSIC["rate"]          # the TV's own rate: decodeAudioData then has nothing to resample
+            job.update(state="cutting", source_s=round(time.time() - job["t0"], 2))
+            p = subprocess.Popen(["ffmpeg", "-nostdin", "-loglevel", "error", *extra, "-i", src, "-vn", "-ac", "2", "-ar", str(rate),
+                                  "-c:a", "pcm_s16le", "-f", "segment", "-segment_format", "wav", "-segment_time", "10", "-segment_list", os.path.join(d, "list.csv"),
+                                  "-segment_list_type", "csv", os.path.join(d, "s%04d.wav")], stderr=subprocess.PIPE, text=True)
+            while p.poll() is None:
+                if "first_s" not in job and seg_list(key):
+                    job["first_s"] = round(time.time() - job["t0"], 2)
+                time.sleep(0.1)
+            err = p.stderr.read().strip()
+            if p.returncode or not seg_list(key):
+                raise RuntimeError("ffmpeg: " + (err.splitlines() or ["no output"])[-1][:160])
+            open(os.path.join(d, "done"), "w").close()
+            job.setdefault("first_s", round(time.time() - job["t0"], 2))
+            rows = seg_list(key)
+            job.update(state="done", all_s=round(time.time() - job["t0"], 2), duration=job.get("duration") or rows[-1][2])
+            with open(os.path.join(d, "meta.json"), "w") as f:
+                json.dump({"title": job.get("title"), "duration": job.get("duration"), "rate": rate}, f)
+        except Exception as e:
+            job.update(state="error", msg=f"{type(e).__name__}: {e}"[:200])
+        note("music", key=key, **{k: v for k, v in job.items() if k in ("state", "via", "source_s", "first_s", "all_s", "msg")})
+    threading.Thread(target=run, daemon=True).start()
+    return job
+
+
+def music_rate_of(key):
+    try:
+        with open(os.path.join(SEG_DIR, key, "meta.json")) as f:
+            return json.load(f).get("rate")
+    except (OSError, ValueError):
+        return None
+
+
+def music_prune():
+    """Keep the segment cache small: folders not used for 3 days go, then the oldest beyond 1.5 GB."""
+    if not os.path.isdir(SEG_DIR):
+        return
+    dirs = []
+    for k in os.listdir(SEG_DIR):
+        d = os.path.join(SEG_DIR, k)
+        size = sum(os.path.getsize(os.path.join(d, f)) for f in os.listdir(d))
+        dirs.append((os.path.getmtime(d), size, d, k))
+    dirs.sort()
+    total = sum(x[1] for x in dirs)
+    playing = {q["key"] for q in MUSIC["queue"]}
+    for mtime, size, d, k in dirs:
+        if k in playing:
+            continue
+        if time.time() - mtime > 3 * 86400 or total > 1.5e9:
+            for f in os.listdir(d):
+                os.remove(os.path.join(d, f))
+            os.rmdir(d)
+            total -= size
+            MUSIC["jobs"].pop(k, None)
+
+
+def music_now():
+    q, i = MUSIC["queue"], MUSIC["index"]
+    return q[i] if 0 <= i < len(q) else None
+
+
+def music_start(index, at=0.0):
+    """Play queue entry `index` on the TV: our app comes forward with the music scene, then the track loads."""
+    with MUSIC_LOCK:
+        if not 0 <= index < len(MUSIC["queue"]):
+            return False, "nothing at that place in the queue"
+        MUSIC["index"] = index
+        item = MUSIC["queue"][index]
+    job = music_prepare(item)
+    if TVAPP["scene"].split("?")[0] != "music" or not TVAPP["clients"]:
+        ok, msg = ambient("music", "vis=" + MUSIC["vis"] + "&preset=" + str(MUSIC["preset"]))
+        if not ok:
+            return False, msg
+    MUSIC["asked"] = {"key": item["key"], "t": time.time()}
+    base = QUEUE_URL.rsplit("/queue", 1)[0]
+    tvapp_send({"music": {"op": "opts", "volume": MUSIC["volume"], "rotate": MUSIC["rotate"], "overlay": MUSIC["overlay"], "beat": MUSIC["beat"], "decoder": MUSIC["decoder"]}})
+    n = tvapp_send({"music": {"op": "load", "key": item["key"], "base": f"{base}/music/seg/{item['key']}/", "info": f"{base}/music/info/{item['key']}",
+                              "title": job.get("title") or item.get("title"), "duration": job.get("duration") or item.get("duration"), "start": at}})
+    # get the next one ready while this one plays
+    if index + 1 < len(MUSIC["queue"]):
+        threading.Timer(15, lambda: music_prepare(MUSIC["queue"][index + 1]) if index + 1 < len(MUSIC["queue"]) else None).start()
+    return (True, f"playing {item['title'][:60]}") if n else (False, "the TV app is not connected")
+
+
+def music_cmd(body):
+    op = body.get("op")
+    tv_on_music = TVAPP["scene"].split("?")[0] == "music" and TVAPP["clients"]
+    if op == "add":
+        item, msg = music_item(body)
+        if not item:
+            return False, msg
+        with MUSIC_LOCK:
+            MUSIC["queue"].append(item)
+            at = len(MUSIC["queue"]) - 1
+        if body.get("play"):
+            return music_start(at)
+        music_prepare(item)
+        return True, "added to the music queue"
+    if op == "jump":
+        return music_start(int(body.get("n", 0)))
+    if op in ("next", "prev"):
+        i = MUSIC["index"] + (1 if op == "next" else -1)
+        if op == "prev" and (MUSIC["tv"].get("t") or 0) > 5:
+            i = MUSIC["index"]                       # like a CD player: back to the start first
+        if not 0 <= i < len(MUSIC["queue"]):
+            return False, "end of the queue"
+        return music_start(i)
+    if op == "remove":
+        n = int(body.get("n", -1))
+        with MUSIC_LOCK:
+            if not 0 <= n < len(MUSIC["queue"]):
+                return False, "not in the queue"
+            MUSIC["queue"].pop(n)
+            if n < MUSIC["index"]:
+                MUSIC["index"] -= 1
+            elif n == MUSIC["index"]:
+                MUSIC["index"] = -1
+        return True, "removed"
+    if op == "clear":
+        with MUSIC_LOCK:
+            MUSIC["queue"], MUSIC["index"] = [], -1
+        return True, "queue cleared"
+    if op == "leave":
+        tvapp_send({"music": {"op": "stop"}}) if tv_on_music else None
+        return ambient("off")
+    if op in ("play", "pause", "toggle", "seek"):
+        if not tv_on_music:
+            return music_start(MUSIC["index"], at=MUSIC["tv"].get("t") or 0) if MUSIC["index"] >= 0 and op != "pause" else (False, "music is not on the TV")
+        if op == "toggle":
+            op = "pause" if MUSIC["tv"].get("state") in ("playing", "buffering") else "play"
+        msg = {"op": op}
+        if op == "seek":
+            msg["t"] = max(0.0, float(body.get("t", 0)))
+        tvapp_send({"music": msg})
+        IDLE["since"] = time.time()
+        return True, op + ", unverified"
+    if op == "vis":
+        name, preset = str(body.get("name", "")), int(body.get("preset", 0))
+        if name not in MUSIC_VIS:
+            return False, "no such visualizer"
+        MUSIC.update(vis=name, preset=preset)
+        if tv_on_music:
+            tvapp_send({"music": {"op": "vis", "name": name, "preset": preset}})
+        return True, f"{name} {preset}"
+    if op == "opts":
+        for k, lim in (("volume", (0, 100)), ("rotate", (0, 60))):
+            if k in body:
+                MUSIC[k] = max(lim[0], min(lim[1], int(body[k])))
+        for k in ("overlay", "beat"):
+            if k in body:
+                MUSIC[k] = bool(body[k])
+        if body.get("decoder") in ("native", "js"):
+            MUSIC["decoder"] = body["decoder"]
+        if tv_on_music:
+            tvapp_send({"music": {"op": "opts", "volume": MUSIC["volume"], "rotate": MUSIC["rotate"], "overlay": MUSIC["overlay"], "beat": MUSIC["beat"], "decoder": MUSIC["decoder"]}})
+        return True, "ok"
+    return False, "unknown music command"
+
+
+MUSIC_VIS = {"milk": ["Liquid", "Ember", "Tunnel", "Vortex", "Rain", "Kaleido", "Breath", "Radial"], "alchemy": ["Ring", "Line"],
+             "dotplane": ["Clockwise", "CounterClockwise", "Static", "Dots", "Fuzz", "The Shakes"],
+             "bars": ["Bars and Waves"], "battery": ["Battery"], "ambience": ["Ambience"]}
+
+# What the TV app can draw comes from its scenes/manifest.json (deploy.sh copies it here); the lists above are the
+# fallback if it is missing. Which of them get tiles is config.json "screen", first filled from screen.default.json.
+try:
+    with open(os.path.join(HERE, "scenes_manifest.json")) as f:
+        MANIFEST = json.load(f)
+    AMBIENT_SCENES = tuple(MANIFEST["ambient"]) + ("bench", "music")
+    MUSIC_VIS = {k: list(v["presets"]) for k, v in MANIFEST["music"]["visualizers"].items()}
+except (OSError, ValueError, KeyError):
+    MANIFEST = None
+if not CONFIG.get("screen"):
+    try:
+        with open(os.path.join(HERE, "screen.default.json")) as f:
+            CONFIG["screen"] = json.load(f)
+        with open(CONFIG_FILE, "w") as f:
+            json.dump(CONFIG, f)
+    except (OSError, ValueError):
+        CONFIG["screen"] = {"ambient": [], "visualizers": []}
+
+
+def screen_tiles():
+    sc = CONFIG.get("screen") or {}
+    return {"ambient": [x for x in sc.get("ambient", []) if x.get("scene") in AMBIENT_SCENES and x.get("name")],
+            "visualizers": [x for x in sc.get("visualizers", []) if x.get("vis") in MUSIC_VIS and x.get("name")]}
+
+
+def scene_name(scene):
+    for x in screen_tiles()["ambient"]:
+        if x["scene"] == scene:
+            return x["name"]
+    return ((MANIFEST or {}).get("ambient", {}).get(scene) or {}).get("name", scene)
+
+
+def vis_name(vis):
+    for x in screen_tiles()["visualizers"]:
+        if x["vis"] == vis:
+            return x["name"]
+    return (((MANIFEST or {}).get("music") or {}).get("visualizers", {}).get(vis) or {}).get("name", vis)
+
+
+def screen_state():
+    """The one-line status and the active tile, from what the TV app reports over /tvapp."""
+    front = ambient_running()
+    scene = TVAPP["scene"].split("?")[0] if front else ""
+    st = TVAPP["stats"][-1] if TVAPP["stats"] else {}
+    clock = lambda x: f"{int(x or 0) // 60}:{int(x or 0) % 60:02d}"
+    if scene == "music":
+        tv = MUSIC["tv"]
+        line = f"Screen: Music · {vis_name(MUSIC['vis'])}" + (f" · {clock(tv.get('t'))} / {clock(tv.get('dur'))}" if tv.get("dur") else "")
+    elif scene:
+        line = f"Screen: {scene_name(scene)}" + (f" · {round(st['fps'])} fps" if st.get("fps") else "")
+    else:
+        line = "Screen: not showing"
+    return {"ok": True, "front": bool(front), "scene": scene, "line": line, "fps": st.get("fps"),
+            "bright": round(TVAPP["bright"] * 100), "rotate": CONFIG.get("ambient_rotate_minutes", 0),
+            "next_scene_in": round(CONFIG.get("ambient_rotate_minutes", 0) * 60 - (time.time() - TVAPP["rot_at"])) if TVAPP.get("rot_at") and CONFIG.get("ambient_rotate_minutes") else None}
+
+
+def ambient_rotator():
+    """"Change scene every N min": the next ambient tile after N minutes. Not a user action, so the idle-off
+    clock (IDLE since, scene start) is put back after the switch and the TV still turns itself off as before."""
+    while True:
+        time.sleep(15)
+        try:
+            n = CONFIG.get("ambient_rotate_minutes", 0)
+            ids = [x["scene"] for x in screen_tiles()["ambient"]]
+            scene = TVAPP["scene"].split("?")[0]
+            if not (n and scene in ids and len(ids) > 1 and ambient_running()):
+                TVAPP["rot_at"] = time.time()
+                continue
+            TVAPP.setdefault("rot_at", time.time())          # rotation already on at the first look: count from now
+            if time.time() - TVAPP["rot_at"] >= n * 60:
+                since, started = IDLE["since"], TVAPP["scene_since"]
+                ok, msg = ambient(ids[(ids.index(scene) + 1) % len(ids)])
+                IDLE["since"], TVAPP["scene_since"], TVAPP["rot_at"] = since, started, time.time()
+                note("ambient", rotate=msg)
+        except Exception as e:
+            note("ambient", rotate_error=str(e))
+
+
+def music_report(rep):
+    """What the TV app's music page says every second (and at once on a change)."""
+    prev = MUSIC["tv"].get("state")
+    if rep.get("state") == "ready":
+        if isinstance(rep.get("sr"), (int, float)) and 8000 <= rep["sr"] <= 192000:
+            MUSIC["rate"] = int(rep["sr"])
+        return
+    MUSIC["tv"], MUSIC["tv_at"] = rep, time.time()
+    if rep.get("vis") in MUSIC_VIS:
+        MUSIC["vis"] = rep["vis"]
+        MUSIC["preset"] = max(0, MUSIC_VIS[rep["vis"]].index(rep["preset"])) if rep.get("preset") in MUSIC_VIS[rep["vis"]] else 0
+    asked = MUSIC["asked"]
+    if "first_sound_ms" in rep and asked and asked["key"] == rep.get("key"):
+        job = MUSIC["jobs"].get(asked["key"], {})
+        MUSIC["latency"].append({"key": asked["key"], "paste_to_sound_s": round(time.time() - asked["t"], 2), "tv_load_to_sound_ms": rep["first_sound_ms"],
+                                 "via": job.get("via"), "source_s": job.get("source_s"), "first_seg_s": job.get("first_s"), "cached": bool(job.get("cached"))})
+        note("music", latency=MUSIC["latency"][-1])
+        MUSIC["asked"] = None
+    if rep.get("state") == "ended" and prev != "ended" and rep.get("key") == (music_now() or {}).get("key"):
+        if MUSIC["index"] + 1 < len(MUSIC["queue"]):
+            threading.Thread(target=music_start, args=(MUSIC["index"] + 1,), daemon=True).start()
+
+
+def music_playing():
+    """Audio is running in our TV app (reported in the last 30 s): counts as something playing for idle-off."""
+    return (TVAPP["clients"] and TVAPP["scene"].split("?")[0] == "music" and time.time() - MUSIC["tv_at"] < 30
+            and MUSIC["tv"].get("state") in ("playing", "buffering") and MUSIC["tv"].get("ctx") == "running")
+
+
+def music_state():
+    now = music_now()
+    return {"ok": True, "queue": [{"n": i, **{k: q.get(k) for k in ("key", "kind", "title", "duration", "thumb")},
+                                   "job": MUSIC["jobs"].get(q["key"], {}).get("state")} for i, q in enumerate(MUSIC["queue"])],
+            "index": MUSIC["index"], "now": now and dict(now, **{k: v for k, v in music_info(now["key"]).items() if k in ("count", "done", "state", "duration", "msg", "title") and v}),
+            "tv": MUSIC["tv"] if time.time() - MUSIC["tv_at"] < 15 else {}, "on_tv": TVAPP["scene"].split("?")[0] == "music" and bool(TVAPP["clients"]),
+            "vis": MUSIC["vis"], "preset": MUSIC["preset"], "visualizers": MUSIC_VIS, "rotate": MUSIC["rotate"], "overlay": MUSIC["overlay"],
+            "volume": MUSIC["volume"], "beat": MUSIC["beat"], "latency": list(MUSIC["latency"])[-5:]}
+
+
+def music_library():
+    mac = []
+    try:
+        mac = movie_ctl.mac("/api/music", timeout=10).get("songs", [])
+    except Exception:
+        pass
+    phone = [{"key": k, "name": os.path.splitext(os.path.basename(p))[0][-90:]} for k, p in sorted(phone_songs().items(), key=lambda kv: kv[1])]
+    return {"ok": True, "phone": phone[:300], "mac": mac[:300], "mac_on": bool(movie_ctl.HOST["base"]) and time.time() - movie_ctl.HOST["seen"] < 70}
 
 
 def ambient_running():
@@ -2196,7 +2690,7 @@ class Handler(BaseHTTPRequestHandler):
         host, origin = self.headers.get("Host", ""), self.headers.get("Origin")
         if own_address(host) and origin in (None, f"http://{host}"):
             return False
-        if self.path.split("?")[0].startswith("/music/file/") and own_address(host) and self.client_address[0] == TV_IP:
+        if self.path.split("?")[0].startswith(("/music/file/", "/music/seg/", "/music/info/")) and own_address(host) and self.client_address[0] == TV_IP:
             return False        # the TV app's <audio> element fetching a track (Phase 6c)
         if self.path.split("?")[0] == "/tvapp" and own_address(host) and self.client_address[0] == TV_IP:
             return False        # our own TV app (it sends the origin of a local widget); only the TV itself, only this path
@@ -2204,10 +2698,12 @@ class Handler(BaseHTTPRequestHandler):
         self._json(403, {"ok": False, "msg": "refused: not this remote's own page"})
         return True
 
-    def _json(self, code, obj):
+    def _json(self, code, obj, cors=False):
         body = json.dumps(obj).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
+        if cors:            # the TV app's pages fetch these from file:// (no origin), so Web Audio may read them
+            self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -2303,6 +2799,22 @@ class Handler(BaseHTTPRequestHandler):
             self.tvapp_socket()
         elif path.startswith("/music/file/"):
             self.music_file(path[len("/music/file/"):])
+        elif path == "/music/state":
+            self._json(200, music_state())
+        elif path == "/screen/state":
+            self._json(200, screen_state())
+        elif re.fullmatch(r"/thumb/[a-z0-9_-]{1,40}\.jpg", path):
+            self.thumb(path[len("/thumb/"):])
+        elif path == "/music/library":
+            self._json(200, music_library())
+        elif re.fullmatch(r"/music/info/[a-z]{2,3}-[A-Za-z0-9_-]{11,12}", path):
+            self._json(200, music_info(path.split("/")[3]), cors=True)
+        elif re.fullmatch(r"/music/seg/[a-z]{2,3}-[A-Za-z0-9_-]{11,12}/\d{1,4}", path):
+            _, _, _, key, n = path.split("/")
+            rows = seg_list(key)
+            if int(n) >= len(rows):
+                return self._json(404, {"ok": False, "msg": "not cut yet"}, cors=True)
+            self.music_file(os.path.join("segw", key, rows[int(n)][0]))
         elif path == "/state":
             self._json(200, state_payload())
         elif path == "/events":
@@ -2310,9 +2822,22 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._json(404, {"ok": False, "msg": "not found"})
 
+    def thumb(self, name):
+        try:
+            with open(os.path.join(HERE, "thumbs", name), "rb") as f:
+                data = f.read()
+        except OSError:
+            return self._json(404, {"ok": False, "msg": "no such picture"})
+        self.send_response(200)
+        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "public, max-age=2592000, immutable")    # the URL carries the file's version
+        self.end_headers()
+        self.wfile.write(data)
+
     def music_file(self, name):
         """A track for the TV app's <audio>: byte ranges (seeking), CORS so Web Audio may read it."""
-        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", name) or name.startswith("."):
+        if not re.fullmatch(r"(segw/[a-z]{2,3}-[A-Za-z0-9_-]{11,12}/s\d{4}\.wav|[A-Za-z0-9_.-]{1,80})", name) or name.startswith("."):
             return self._json(404, {"ok": False, "msg": "not found"})
         fpath = os.path.join(MUSIC_DIR, name)
         if not os.path.isfile(fpath):
@@ -2329,7 +2854,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_response(416); self.send_header("Content-Range", f"bytes */{size}"); self.send_header("Content-Length", "0"); self.end_headers()
                 return
         self.send_response(206 if m and (m[1] or m[2]) else 200)
-        ctype = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".webm": "audio/webm", ".ogg": "audio/ogg", ".opus": "audio/ogg"}.get(os.path.splitext(name)[1].lower(), "application/octet-stream")
+        ctype = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".webm": "audio/webm", ".ogg": "audio/ogg", ".opus": "audio/ogg", ".flac": "audio/flac", ".wav": "audio/wav"}.get(os.path.splitext(name)[1].lower(), "application/octet-stream")
         self.send_header("Content-Type", ctype)
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Access-Control-Allow-Origin", "*")
@@ -2379,6 +2904,11 @@ class Handler(BaseHTTPRequestHandler):
                         b["t"] = round(time.time(), 1)
                         TVAPP["bench"].append(b)
                     except ValueError:
+                        pass
+                elif opcode == 1 and data.startswith(b"music:"):
+                    try:
+                        music_report(json.loads(data[6:].decode()))
+                    except (ValueError, AttributeError):
                         pass
                 elif opcode == 1 and data.startswith(b"stat:"):
                     try:
@@ -2454,13 +2984,17 @@ class Handler(BaseHTTPRequestHandler):
                     ok, msg = exclusive(run_preset, parts[1], background="bg=1" in query)
             elif len(parts) == 2 and parts[0] == "picture" and parts[1] in PICTURE:
                 ok, msg = exclusive(set_picture, parts[1], background="bg=1" in query)
-            elif parts == ["music", "resolve"]:
+            elif parts == ["music", "cmd"]:
                 try:
-                    url = str(json.loads(raw.decode() or "{}").get("url", ""))[:500]
-                except (ValueError, AttributeError):
+                    body = json.loads(raw.decode() or "{}")
+                    assert isinstance(body, dict)
+                except (ValueError, AssertionError):
                     return self._json(400, {"ok": False, "msg": "bad body"})
-                ok, msg, item = music_resolve(url)
-                return self._json(200 if ok else 400, {"ok": ok, "msg": msg, "item": item, "src": f"/music/file/{item['file']}" if item else None})
+                try:
+                    ok, msg = music_cmd(body)
+                except (ValueError, TypeError) as e:
+                    ok, msg = False, f"bad music command: {e}"
+                return self._json(200 if ok else 400, {"ok": ok, "msg": msg, "music": music_state()})
             elif len(parts) == 2 and parts[0] == "ambient" and (parts[1] in AMBIENT_SCENES or parts[1] == "off"):
                 try:
                     body = json.loads(raw.decode() or "{}") if size else {}
@@ -2576,5 +3110,6 @@ if __name__ == "__main__":
     threading.Thread(target=cap_guard, daemon=True).start()
     threading.Thread(target=idle_watch, daemon=True).start()
     threading.Thread(target=scheduler, daemon=True).start()
+    threading.Thread(target=ambient_rotator, daemon=True).start()
     threading.Thread(target=movie_ctl.tracker, daemon=True).start()
     QuietServer((BIND, PORT), Handler).serve_forever()

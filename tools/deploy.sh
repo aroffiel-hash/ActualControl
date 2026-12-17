@@ -21,7 +21,11 @@ else
 fi
 echo "deploying over $route"
 remote() { ssh -p "$PORT" "${OPTS[@]}" "$PHONE" "$@"; }
-scp -q -P "$PORT" "${OPTS[@]}" server.py movie_ctl.py apps.default.json "$PHONE:tv/" || die "copy failed"
+scp -q -P "$PORT" "${OPTS[@]}" server.py movie_ctl.py apps.default.json screen.default.json "$PHONE:tv/" || die "copy failed"
+# the Screen section: what the TV app can draw (its manifest) and the tile pictures
+scp -q -P "$PORT" "${OPTS[@]}" tv-app/scenes/manifest.json "$PHONE:tv/scenes_manifest.json" || die "copy failed"
+ssh -p "$PORT" "${OPTS[@]}" "$PHONE" 'mkdir -p tv/thumbs' || die "ssh failed"
+scp -q -P "$PORT" "${OPTS[@]}" assets/thumbs/*.jpg "$PHONE:tv/thumbs/" || die "copy failed"
 # run.sh is replaced by rename, so the copy that is running is not changed under its feet
 scp -q -P "$PORT" "${OPTS[@]}" run.sh "$PHONE:tv/run.sh.new" || die "copy failed"
 changed=$(remote 'cmp -s tv/run.sh.new tv/run.sh || echo yes; mv tv/run.sh.new tv/run.sh') || die "could not place run.sh"

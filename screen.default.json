@@ -1,0 +1,17 @@
+{
+ "ambient": [
+  {"name": "Ink", "scene": "ink", "thumb": "ink"},
+  {"name": "Lava lamp", "scene": "lava", "thumb": "lava"},
+  {"name": "Stars", "scene": "stars", "thumb": "stars"},
+  {"name": "Interference", "scene": "plasma", "thumb": "plasma"},
+  {"name": "Trails", "scene": "trails", "thumb": "trails"}
+ ],
+ "visualizers": [
+  {"name": "Milkdrop", "vis": "milk", "thumb": "milk"},
+  {"name": "Alchemy", "vis": "alchemy", "thumb": "alchemy"},
+  {"name": "Dot Plane", "vis": "dotplane", "thumb": "dotplane"},
+  {"name": "Bars and Waves", "vis": "bars", "thumb": "bars"},
+  {"name": "Battery", "vis": "battery", "thumb": "battery"},
+  {"name": "Ambience", "vis": "ambience", "thumb": "ambience"}
+ ]
+}

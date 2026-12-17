@@ -59,6 +59,39 @@ def following(path, all_):
     return {"id": later[0][2], "label": later[0][3]} if later else None
 
 
+AUDIO_EXT = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".flac": "audio/flac", ".wav": "audio/wav",
+             ".ogg": "audio/ogg", ".opus": "audio/ogg", ".aiff": "audio/aiff", ".aif": "audio/aiff"}
+MUSIC_ROOTS = [os.path.expanduser("~/Music"), os.path.expanduser("~/Downloads")]
+
+
+def songs():
+    """Music for the phone's Music mode: audio files under ~/Music and ~/Downloads (3 levels deep), id -> path."""
+    found = {}
+    for root in MUSIC_ROOTS:
+        for base, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if not d.startswith(".") and not d.endswith(".app") and base[len(root):].count(os.sep) < 3]
+            for f in files:
+                if os.path.splitext(f)[1].lower() in AUDIO_EXT and not f.startswith("."):
+                    p = os.path.join(base, f)
+                    found[vid(p)] = p
+    return found
+
+
+def audio_url(yt_id):
+    """The direct address of a YouTube video's audio, for the phone's ffmpeg (the Mac runs this in ~1.5 s; the phone
+    needs ~20 s, most of it Node solving YouTube's player challenge). Same public IP, so the address works from the phone."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", yt_id or ""):
+        return {"ok": False, "msg": "bad id"}
+    got = subprocess.run([FF + "yt-dlp", "-f", "bestaudio[ext=m4a]/bestaudio", "--no-warnings", "--no-playlist",
+                          "--print", "%(title)s", "--print", "%(duration)s", "--print", "%(url)s", "--",
+                          "https://www.youtube.com/watch?v=" + yt_id], capture_output=True, text=True, timeout=60)
+    lines = got.stdout.strip().splitlines()
+    if got.returncode or len(lines) < 3:
+        why = got.stderr.strip().splitlines()
+        return {"ok": False, "msg": why[-1][:160] if why else "yt-dlp found no audio"}
+    return {"ok": True, "title": lines[0], "duration": float(lines[1]) if lines[1].replace(".", "", 1).isdigit() else None, "url": lines[2]}
+
+
 def videos():
     found = {}
     for root in ROOTS:
@@ -356,6 +389,17 @@ class H(BaseHTTPRequestHandler):
         try:
             if url.path == "/api/search" and who in (PHONE_IP, "127.0.0.1"):
                 return self.reply(200, cast_resolve.search(q.get("q")))
+            if url.path == "/api/audiourl" and who in (PHONE_IP, "127.0.0.1"):
+                return self.reply(200, audio_url(q.get("id")))
+            if url.path == "/api/music" and who in (PHONE_IP, "127.0.0.1"):
+                items = sorted(songs().items(), key=lambda kv: -os.path.getmtime(kv[1]))[:500]
+                return self.reply(200, {"ok": True, "songs": [{"id": i, "name": os.path.splitext(os.path.basename(p))[0][-90:],
+                                                               "ext": os.path.splitext(p)[1].lower()} for i, p in items]})
+            m = re.fullmatch(r"/a/([0-9a-f]{12})", url.path)
+            if m and who in (PHONE_IP, "127.0.0.1"):
+                path = songs().get(m[1])
+                if path:
+                    return self.send_file(path, AUDIO_EXT[os.path.splitext(path)[1].lower()], None)
             if url.path.startswith("/api/") and who in (PHONE_IP, "127.0.0.1"):
                 all_ = videos()
                 if url.path == "/api/list":

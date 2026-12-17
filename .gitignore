@@ -41,4 +41,5 @@ docs/photos/*
 !docs/photos/README.md
 !docs/photos/ambient/
 !docs/photos/music/
+!docs/photos/screen/
 docs/photos/_raw/
