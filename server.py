@@ -14,6 +14,7 @@ import collections
 import hashlib
 import ipaddress
 import json
+import shutil
 import os
 import re
 import select
@@ -1998,7 +1999,8 @@ MUSIC_HTML = """<div id=mu>
  <div id=msjf hidden>
   <div class=line><input type=search id=jfq placeholder="Search Jellyfin" enterkeyhint=go aria-label="Search Jellyfin"><button id=jfgo>Go</button></div>
   <div class="row c3"><button data-b=artists>Artists</button><button data-b=albums>Albums</button><button data-b=playlists>Playlists</button></div>
-  <div id=jfnav class=line hidden><button id=jfback style="flex:none">‹ Back</button><b id=jftitle style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></b></div>
+  <div id=jfnav class=line hidden><button id=jfback style="flex:none">‹ Back</button><b id=jftitle style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></b><button id=jfrefresh style="flex:none" hidden aria-label="Refresh this list">↻</button></div>
+  <div id=jfage class=sub hidden></div>
   <div id=jfres></div>
   <div id=jfhome><div class=sub>Recently added</div><div id=jfrecent></div><div class=sub style="margin-top:10px">Favorites</div><div id=jffav></div></div>
  </div>
@@ -2096,23 +2098,28 @@ all('#msrc button',b=>b.onclick=()=>{msrc=b.dataset.src;all('#msrc button',x=>x.
   $('msyt').hidden=msrc!=='yt';$('mslocal').hidden=msrc!=='local';$('msjf').hidden=msrc!=='jf';
   if(msrc==='local')mlocal();if(msrc==='jf'&&!jfloaded){jfloaded=true;jfhome()}});
 // Jellyfin: lists come from the phone (/jf/...), pictures too (/jf/image/<id>), so the server's login never reaches this page
-const jfget=async u=>{try{const j=await (await fetch(u)).json();if(!j.ok){say(j.msg||'Jellyfin did not answer',true);return null}return j.items}catch(e){say('Server offline',true);return null}};
+let jffetched=0;
+const jfget=async u=>{try{const j=await (await fetch(u)).json();if(!j.ok){say(j.msg||'Jellyfin did not answer',true);return null}jffetched=j.fetched||0;return j.items}catch(e){say('Server offline',true);return null}};
+const jfago=t=>{const m=Math.round((Date.now()/1000-t)/60);return m<2?'just now':m<120?m+' min ago':Math.round(m/60)+' h ago'};
 const jfsub=x=>[x.type==='MusicAlbum'?(x.artist||'album'):x.type==='Playlist'?'playlist':x.type==='MusicArtist'?'artist':x.artist,
   x.type==='MusicAlbum'?x.year:x.type==='Audio'?x.album:null,x.count?x.count+' tracks':null,x.duration?dur(x.duration):null].filter(Boolean).join(' · ');
 function jfrow(x){
   const add=(o,play)=>mcmd(Object.assign({op:'add'},o,play?{play:true,next:true}:{}));
   const o=x.type==='MusicAlbum'?{jf_album:x.id}:x.type==='Playlist'?{jf_playlist:x.id}:x.type==='Audio'?{jf:x.id}:null;
   const r=row(x.name||'',jfsub(x),x.image,o?[['Play',()=>add(o,true)],['+',()=>add(o,false)]]:[]);
-  if(!x.image){const ph=document.createElement('img');ph.alt='';r.prepend(ph)}
   r.onclick=x.type==='MusicArtist'?()=>jfopen(x.name,'/jf/albums?artist='+x.id):x.type==='MusicAlbum'?()=>jfopen(x.name,'/jf/tracks?album='+x.id)
     :x.type==='Playlist'?()=>jfopen(x.name,'/jf/tracks?playlist='+x.id):()=>add(o,false);
   return r}
 const jfstack=[];
 async function jfopen(title,url,back){
   if(!back)jfstack.push([title,url]);$('jfnav').hidden=false;$('jftitle').textContent=title;$('jfhome').hidden=true;
-  const box=$('jfres');box.textContent='Loading…';const items=await jfget(url);box.textContent='';
+  const long=/^\/jf\/(artists|albums)(\?refresh=1)?$/.test(url);$('jfrefresh').hidden=!long;$('jfrefresh').dataset.u=url.split('?')[0];
+  const box=$('jfres');box.textContent='Loading…';jffetched=0;const items=await jfget(url);box.textContent='';
+  $('jfage').hidden=!(long&&jffetched);if(jffetched)$('jfage').textContent=items.length+' · updated '+jfago(jffetched);
   if(!items)return;if(!items.length){box.textContent='Nothing here';return}
-  items.forEach(x=>box.append(jfrow(x)))}
+  // long lists go in in slices so the first rows show at once
+  let i=0;const step=()=>{items.slice(i,i+150).forEach(x=>box.append(jfrow(x)));i+=150;if(i<items.length)requestAnimationFrame(step)};step()}
+$('jfrefresh').onclick=()=>{const u=$('jfrefresh').dataset.u;say('Asking Jellyfin for a fresh list…',false,15000);jfopen($('jftitle').textContent,u+'?refresh=1',true).then(()=>say('List updated',false,1500))};
 async function jfhome(){
   for(const [id,url] of [['jfrecent','/jf/recent'],['jffav','/jf/favorites']]){const box=$(id);box.textContent='Loading…';
     const items=await jfget(url);box.textContent='';if(!items)continue;if(!items.length)box.textContent='Nothing yet';
@@ -2450,7 +2457,10 @@ def music_prepare(item):
     def run():
         d = os.path.join(SEG_DIR, key)
         try:
-            music_prune()
+            try:
+                music_prune()
+            except Exception as e:
+                note("music", prune_failed=f"{type(e).__name__}: {e}"[:120])
             if os.path.isdir(d):
                 for f in os.listdir(d):
                     os.remove(os.path.join(d, f))
@@ -2490,24 +2500,31 @@ def music_rate_of(key):
 
 
 def music_prune():
-    """Keep the segment cache small: folders not used for 3 days go, then the oldest beyond 1.5 GB."""
+    """Keep the segment cache small: folders not used for 3 days go, then the oldest beyond 1.5 GB. A folder ffmpeg is
+    still writing is left alone (round 10: deleting one under a running job failed the next track), and a folder that
+    cannot be removed is skipped, never the reason a track fails."""
     if not os.path.isdir(SEG_DIR):
         return
+    busy = {k for k, j in MUSIC["jobs"].items() if j.get("state") in ("starting", "cutting")}
     dirs = []
     for k in os.listdir(SEG_DIR):
         d = os.path.join(SEG_DIR, k)
-        size = sum(os.path.getsize(os.path.join(d, f)) for f in os.listdir(d))
-        dirs.append((os.path.getmtime(d), size, d, k))
+        try:
+            size = sum(os.path.getsize(os.path.join(d, f)) for f in os.listdir(d))
+            dirs.append((os.path.getmtime(d), size, d, k))
+        except OSError:
+            continue
     dirs.sort()
     total = sum(x[1] for x in dirs)
     playing = {q["key"] for q in MUSIC["queue"]}
     for mtime, size, d, k in dirs:
-        if k in playing:
+        if k in playing or k in busy:
             continue
         if time.time() - mtime > 3 * 86400 or total > 1.5e9:
-            for f in os.listdir(d):
-                os.remove(os.path.join(d, f))
-            os.rmdir(d)
+            try:
+                shutil.rmtree(d)
+            except OSError:
+                continue
             total -= size
             MUSIC["jobs"].pop(k, None)
 
@@ -2940,7 +2957,7 @@ class Handler(BaseHTTPRequestHandler):
         host, origin = self.headers.get("Host", ""), self.headers.get("Origin")
         if own_address(host) and origin in (None, f"http://{host}"):
             return False
-        if self.path.split("?")[0].startswith(("/music/file/", "/music/seg/", "/music/info/", "/jf/image/")) and own_address(host) and self.client_address[0] == TV_IP:
+        if self.path.split("?")[0].startswith(("/music/file/", "/music/seg/", "/music/info/", "/jf/image/", "/jf/ph/")) and own_address(host) and self.client_address[0] == TV_IP:
             return False        # the TV app's <audio> element fetching a track (Phase 6c)
         if self.path.split("?")[0] == "/tvapp" and own_address(host) and self.client_address[0] == TV_IP:
             return False        # our own TV app (it sends the origin of a local widget); only the TV itself, only this path
@@ -3061,6 +3078,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, music_library())
         elif path.startswith("/jf/image/"):
             self.jf_image(path[len("/jf/image/"):])
+        elif re.fullmatch(r"/jf/ph/\d{1,3}/[^/]{1,40}\.svg", path):
+            _, _, _, hue, text = path.split("/")
+            self.jf_send(jellyfin.placeholder_svg(int(hue) % 360, urllib.parse.unquote(text[:-4])[:3]), "image/svg+xml")
         elif path in JF_ROUTES:
             self.jf_list(path)
         elif re.fullmatch(r"/music/info/[a-z]{2,3}-[A-Za-z0-9_-]{11,12}", path):
@@ -3087,6 +3107,9 @@ class Handler(BaseHTTPRequestHandler):
         if not jellyfin.configured():
             return self._json(200, {"ok": False, "msg": "Jellyfin is not set up"})
         try:
+            if path in ("/jf/artists", "/jf/albums") and not arg.get("artist"):      # the long lists: saved copy
+                items, t = jellyfin.cached_list(path[4:], refresh="refresh=1" in self.path)
+                return self._json(200, {"ok": True, "items": items, "fetched": int(t)})
             items = JF_ROUTES[path](arg)
         except Exception as e:
             return self._json(200, {"ok": False, "msg": f"Jellyfin: {type(e).__name__}: {e}"[:160]})
@@ -3096,6 +3119,9 @@ class Handler(BaseHTTPRequestHandler):
         data, ctype = (jellyfin.image(item_id) if re.fullmatch(r"[0-9a-f]{32}", item_id) and jellyfin.configured() else (None, None))
         if not data:
             return self._json(404, {"ok": False, "msg": "no picture"})
+        self.jf_send(data, ctype)
+
+    def jf_send(self, data, ctype):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))

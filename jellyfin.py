@@ -24,6 +24,10 @@ CFG = {}            # the "jellyfin" dict inside the server's CONFIG (same objec
 SAVE = [lambda: None]
 LOCK = threading.Lock()
 IMG_DIR = os.path.expanduser("~/tv/music/jfimg")
+LIST_FILE = os.path.expanduser("~/tv/music/jflists.json")
+LIST_MAX_AGE = 6 * 3600         # the long lists (all artists, all albums) are refreshed in the background this often
+LISTS = {}                      # name -> {"t": fetched at, "items": [...]}
+LISTS_LOCK = threading.Lock()
 
 
 def setup(cfg, save):
@@ -31,6 +35,73 @@ def setup(cfg, save):
     global CFG
     CFG = cfg
     SAVE[0] = save
+    try:
+        with open(LIST_FILE) as f:
+            LISTS.update(json.load(f))
+    except (OSError, ValueError):
+        pass
+    if configured():
+        threading.Thread(target=_refresh_loop, daemon=True).start()
+
+
+# ---------------- long lists, kept on the phone ----------------
+# Listing 3000 artists takes the server ~7 s. The page gets the saved copy at once; a background thread refreshes it
+# every 6 h (and at start when it is older), the page's refresh button asks for a fresh one.
+def _fetch_list(name):
+    return {"artists": lambda: artists(), "albums": all_albums}[name]()
+
+
+LIGHT = "Fields=ProductionYear,AlbumArtist,ImageTags"
+
+
+def all_albums(page=500):
+    """Every album, in pages of 500 with light fields (the full field set made one big request time out at 20 s)."""
+    out, start = [], 0
+    while True:
+        r = api(f"/Users/{uid()}/Items?IncludeItemTypes=MusicAlbum&Recursive=true&SortBy=SortName&{LIGHT}"
+                f"&StartIndex={start}&Limit={page}&EnableTotalRecordCount=false", timeout=60)
+        got = r.get("Items", [])
+        out += [_item(i) for i in got]
+        if len(got) < page:
+            return out
+        start += page
+
+
+def refresh_list(name):
+    items = _fetch_list(name)
+    with LISTS_LOCK:
+        LISTS[name] = {"t": time.time(), "items": items}
+        tmp = LIST_FILE + ".tmp"
+        try:
+            os.makedirs(os.path.dirname(LIST_FILE), exist_ok=True)
+            with open(tmp, "w") as f:
+                json.dump(LISTS, f)
+            os.replace(tmp, LIST_FILE)
+        except OSError:
+            pass
+    return items
+
+
+def cached_list(name, refresh=False):
+    """(items, fetched_at). The saved copy when there is one, else fetched now."""
+    ent = LISTS.get(name)
+    if refresh or not ent:
+        items = refresh_list(name)
+        return items, LISTS[name]["t"]
+    return ent["items"], ent["t"]
+
+
+def _refresh_loop():
+    time.sleep(30)
+    while True:
+        for name in ("artists", "albums"):
+            ent = LISTS.get(name)
+            if not ent or time.time() - ent["t"] > LIST_MAX_AGE - 60:
+                try:
+                    refresh_list(name)
+                except Exception:
+                    pass
+        time.sleep(600)
 
 
 def configured():
@@ -194,6 +265,33 @@ def restore_async(launched_at):
 FIELDS = "Fields=RunTimeTicks,ProductionYear,AlbumArtist,Artists,Album,ChildCount,ImageTags,AlbumId,MediaSources"
 
 
+def initials(name):
+    words = [w for w in "".join(c if c.isalnum() else " " for c in (name or "")).split() if w]
+    if not words:
+        return "?"
+    if len(words) == 1 or not words[0][0].isascii():
+        return words[0][:1].upper() if words[0][0].isascii() else words[0][:1]
+    return (words[0][0] + words[1][0]).upper()
+
+
+def placeholder(name):
+    """/jf/ph/<hue>/<initials>.svg: the same name always gets the same colour."""
+    h = 0
+    for c in (name or ""):
+        h = (h * 31 + ord(c)) % 360
+    return f"/jf/ph/{h}/{urllib.parse.quote(initials(name), safe='')}.svg"
+
+
+def placeholder_svg(hue, text):
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="480" height="480">'
+            f'<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl({hue},45%,38%)"/>'
+            f'<stop offset="1" stop-color="hsl({(hue + 40) % 360},50%,22%)"/></linearGradient></defs>'
+            f'<rect width="100" height="100" fill="url(#g)"/>'
+            f'<text x="50" y="50" dy=".35em" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-size="{42 if len(text) < 2 else 36}" '
+            f'font-weight="600" fill="#fff" fill-opacity=".88">{text}</text></svg>').encode()
+
+
 def _item(i):
     secs = (i.get("RunTimeTicks") or 0) / TICKS
     img = i["Id"] if (i.get("ImageTags") or {}).get("Primary") else (i.get("AlbumId") if i.get("AlbumPrimaryImageTag") else None)
@@ -206,7 +304,7 @@ def _item(i):
     return {"id": i["Id"], "name": i.get("Name"), "type": i.get("Type"), "duration": round(secs) if secs else None,
             "year": i.get("ProductionYear"), "artist": i.get("AlbumArtist") or ", ".join(i.get("Artists") or []) or None,
             "album": i.get("Album"), "album_id": i.get("AlbumId"), "count": i.get("ChildCount"), "codec": codec,
-            "image": f"/jf/image/{img}" if img else None}
+            "image": f"/jf/image/{img}" if img else placeholder(i.get("Album") if i.get("Type") == "Audio" and i.get("Album") else i.get("Name"))}
 
 
 def _items(query, limit=200):

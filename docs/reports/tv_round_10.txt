@@ -71,3 +71,25 @@ C. NOT DONE / LIMITS
    - Resume takes 22-25 s, not ~20 s (see A).
    - The Artists list is long (3043); search is the quicker way in.
    - TV app is 1.0.36 (overlay). Tests: idle 18/18, monitor 19/19, holes ok.
+
+D. FOLLOW-UP (same day): list cache, cover placeholders, one bug
+   1. Artists and Albums lists are kept on the phone (~/tv/music/jflists.json) and served from there at once.
+      A background thread refreshes them every 6 h; the ↻ button next to the list title fetches a fresh copy.
+      The page shows the count and its age ("1818 · updated 3 min ago").
+      Artists (3043): 5.9 s from the server, 0.24 s from the phone. Albums (all 1818 now, not the first 300):
+      140 s from the server in pages of 500 (one request with every field timed out at 20 s), 0.22 s from the phone.
+      The list survives a server restart (saved to a file). Long lists are drawn in slices of 150 so the first rows
+      show at once.
+      No pull-to-refresh: the list sits halfway down the remote page, where a pull down just scrolls the page, so
+      the refresh is a button instead.
+   2. Albums without cover art (484 of 1818) get a generated cover: one or two initials on a two-tone gradient whose
+      colour comes from the album name (the same name always gets the same colour). Served by the phone as SVG
+      (/jf/ph/<hue>/<initials>.svg), so the page and the TV overlay use the same picture. Tracks without art use
+      their album's name.
+      Photos: docs/photos/jellyfin/r10b_page_albums_cached.jpg (page), r10b_placeholder_overlay_small.jpg and
+      r10b_placeholder_overlay_large.jpg (TV; glare from the window washes out the large one in the photo).
+   3. Bug found while testing: the segment cache cleanup deleted the folder of a track ffmpeg was still writing,
+      failed ("Directory not empty") and took the next track down with it. The cleanup now skips folders with a
+      running job, skips anything it cannot remove, and can no longer fail a track.
+   4. The large overlay's 5 s now start at the first sound, not at the request; a track that took 5 s to start had
+      used up the whole 5 s on "loading". TV app 1.0.37.

@@ -54,3 +54,6 @@ The app id stays the same, so the tile, idle-off and switch rules need nothing.
   WAV segments. Play counts reach the server (start, progress, stop).
 - Jellyfin opened with the TV's own remote or Smart Hub is not seen at all (no tile launch): idle-off sees "no known
   app on screen", which with apps_complete off is the same 4 h rule.
+- The Artists and Albums lists are saved on the phone (~/tv/music/jflists.json), refreshed in the background every
+  6 h or with the ↻ button; the first fetch of all albums takes ~2 min on this server.
+- Items without art get /jf/ph/<hue>/<initials>.svg, a generated cover (page and TV overlay).

@@ -41,7 +41,7 @@
     var changed = c.key !== P.key;
     P.key = c.key; P.base = c.base; P.infoUrl = c.info; P.title = c.title || ''; P.dur = +c.duration || 0; P.info = null;
     P.artist = c.artist || ''; P.album = c.album || ''; P.art = c.art || '';
-    setArt(); if (changed) showBig();
+    setArt(); if (changed) { P.bigPending = true; showBig(); }
     P.loadT = performance.now(); P.firstSound = 0; P.ended = false; DBG = {};
     seekTo(+c.start || 0);
     if (AC.state !== 'running' && c.autoplay !== false) AC.resume();
@@ -117,6 +117,7 @@
       var e = { node: src, at: P.nextStart, len: buf.duration - off, t: segStart(n) + off, n: n };
       P.srcs.push(e); P.nextStart += e.len;
       if (!P.firstSound) { P.firstSound = performance.now(); report({ first_sound_ms: Math.round(P.firstSound - P.loadT) }); }
+      if (P.bigPending) { P.bigPending = false; showBig(); overlay(); }     // the 5 s count from the first sound
       if (P.state === 'buffering') P.state = AC.state === 'running' ? 'playing' : 'paused';
     }
   }
