@@ -21,7 +21,9 @@ Movies card says the Mac is not sharing; it comes back by itself when the Mac wa
 macOS asks once whether Python may read the Downloads folder (movies are listed from Downloads and Movies).
 Until someone answers, the movie list hangs. Click Allow; if there was no prompt, open System Settings >
 Privacy & Security > Files and Folders (or Full Disk Access) and allow `Python` (the Homebrew Python.app).
-A Homebrew upgrade of Python can ask again.
+The permission is tied to the Python path, which Homebrew changes with each version (for example
+`.../python@3.15/3.15.2/...`), so it must be granted **once per Python upgrade**. After an upgrade, if the Movies card says
+the Mac is not sharing, look for this prompt or re-add Python there, then run Restart Movie Sharing.
 
 ## Check after a Mac restart
 1. Log in. Wait 30 s. Do not open a terminal.

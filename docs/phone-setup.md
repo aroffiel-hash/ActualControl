@@ -74,3 +74,8 @@ server process, the heartbeat log written since boot, and, if the phone is on US
 tools/golden/tv_off_reference.jpg (TV off, phone in the same spot).
 
 Time to ready: *to be filled in after the test*.
+
+## Other processes on the phone
+
+An older plain `sshd` (pid 13600 at the time) listens on the Tailscale address only. It belongs to another
+project and is **not managed by this project**; leave it alone. Ours is the `tvdoor` sshd on :8022.
