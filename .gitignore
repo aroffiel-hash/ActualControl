@@ -18,3 +18,5 @@ queue.json
 .buildResult/
 .sign/
 .manifest.tmp
+tv-app/author-signature.xml
+tv-app/signature*.xml
