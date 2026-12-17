@@ -17,11 +17,26 @@ FRAME = "scale=1231:698,crop=1140:660:47:24"
 WARP = "perspective=x0=-14.1:y0=-29.0:x1=1129.2:y1=8.5:x2=-30.0:y2=686.3:x3=1124.2:y3=672.4:sense=source"   # the phone sees the screen at a slight angle
 
 
+WIFI = ["-P", "8022", "-i", KEY, "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "HostKeyAlias=[127.0.0.1]:18022"]
+
+
+def usb():
+    try:
+        return "\tdevice" in subprocess.run(["adb", "devices"], capture_output=True, text=True, timeout=10).stdout
+    except Exception:
+        return False
+
+
 def grab(out, frame=None, screen=None):
-    subprocess.run(["adb", "forward", "tcp:18022", "tcp:8022"], check=True, capture_output=True)
+    # With the cable: adb forward. Without it (phone on the wall charger): the Wi-Fi sshd on :8022.
+    cable = usb()
+    opts, host, port = (SSH_OPTS, PHONE, "18022") if cable else (WIFI, "u0_a209@192.168.1.81", "8022")
+    if cable:
+        subprocess.run(["adb", "forward", "tcp:18022", "tcp:8022"], check=True, capture_output=True)
     for attempt in range(3):  # Huawei tends to freeze Termux:API between shots; restarting it clears that
-        subprocess.run(["adb", "shell", "am", "force-stop", "com.termux.api"], check=True, timeout=20)
-        r = subprocess.run(["ssh", "-p", "18022", *SSH_OPTS[2:], PHONE,
+        if cable:
+            subprocess.run(["adb", "shell", "am", "force-stop", "com.termux.api"], check=True, timeout=20)
+        r = subprocess.run(["ssh", "-p", port, *opts[2:], host,
                             "mkdir -p cap && rm -f cap/eye.jpg && timeout 15 termux-camera-photo -c 0 cap/eye.jpg && test -s cap/eye.jpg"],
                            timeout=30)
         if r.returncode == 0:
@@ -30,7 +45,7 @@ def grab(out, frame=None, screen=None):
         raise RuntimeError("the phone camera did not answer")
     with tempfile.TemporaryDirectory() as tmp:
         raw = os.path.join(tmp, "raw.jpg")
-        subprocess.run(["scp", "-q", *SSH_OPTS, f"{PHONE}:cap/eye.jpg", raw], check=True, timeout=60)
+        subprocess.run(["scp", "-q", *opts, f"{host}:cap/eye.jpg", raw], check=True, timeout=60)
         x, y, w, h = screen or SCREEN
         subprocess.run(["/opt/homebrew/bin/ffmpeg", "-v", "error", "-y", "-i", raw, "-vf",
                         f"scale=1600:-1,crop={w}:{h}:{x}:{y},transpose=2,{frame or FRAME + ',' + WARP}", "-q:v", "2", out],
@@ -143,6 +158,28 @@ ROWS = [((315, 183, 775, 208), (500, 185, 640, 208)),          # Salida del soni
         ((312, 278, 650, 300), (680, 278, 780, 300)),          # Wi-Fi speaker setup (dimmed)
         ((310, 325, 492, 348), (600, 325, 780, 348))]          # Configuracion experta
 ITEMS = [((580, y, 745, y + 24), (739, y, 766, y + 24)) for y in (231, 278, 325)]    # the mode popup
+
+
+# Developer mode dialog (Apps, 1-2-3-4-5): the highlighted control is a white box. Aceptar may only be
+# pressed when it is the white one and On, Off and Cancelar are not.
+DEV_BOXES = {"on": (500, 188, 720, 228), "off": (745, 192, 960, 228), "aceptar": (395, 500, 600, 538),
+             "cancelar": (625, 500, 830, 538)}
+DEV_TITLE = (268, 192, 445, 216)      # "Developer mode: On"
+
+
+def dev_dialog(frame, which):
+    if not has_text(frame, DEV_TITLE):
+        return "unreadable"            # the dialog is not there (or the frame is washed out)
+    if saturated(frame, list(DEV_BOXES.values())) > 0.5:
+        return "unreadable"
+    whites = {k: share(frame, b, lambda r, g, b_: min(r, g, b_) > 170) for k, b in DEV_BOXES.items()}
+    lit = [k for k, v in whites.items() if v > 0.5]
+    if lit == [which]:
+        return "pass"
+    return "fail" if len(lit) <= 1 else "unreadable"
+
+
+CHECKS["devdialog"] = lambda frame, _i: dev_dialog(frame, "aceptar")
 
 
 def reds(frame, box):
