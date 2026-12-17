@@ -28,10 +28,11 @@ So HEVC 10-bit, AV1 and VP9 are **not** converted, although the plan expected to
 ## What movie_share.py does with a refused file
 - H.264 10-bit: video re-encoded with VideoToolbox (H.264 8-bit, 10 Mbit/s). DTS/TrueHD: audio to E-AC3.
   FLAC in MP4: copied into MKV.
-- With subtitles off it starts at once from a growing HLS playlist (8-9 s after Play). Until the copy is
-  finished the TV cannot seek or skip.
-- With subtitles on it waits: the TV shows no external subtitles on the growing stream. The remote shows the
-  percentage done. A 10-minute 1080p clip took about 70 s.
+- It always starts at once, from a growing HLS playlist (8-9 s after Play), from the beginning. Until the copy
+  is finished the TV cannot seek or skip, and shows no external subtitles.
+- If subtitles were wanted, the movie card says "Subtitles after conversion (N%)", then shows a
+  "Subtitles ready" button. The button restarts the film on the finished copy at the current position
+  (about 4 s). It never restarts on its own. A skip or jump after conversion also restarts on the finished copy.
 - The finished MKV is kept in ~/Library/Caches/tvremote (30 GB limit, oldest removed first).
 - Streaming while converting needs H.264 or HEVC video in the result; otherwise (AV1, VP9, FLAC kept) it waits.
 - Not tried with a real film: none in the library needs converting. Next-episode into a converting file
