@@ -98,15 +98,31 @@
         "name": "AVS",
         "presets": [
           "elvis_real3d_beatspiral",
+          "elvis_real3d_freefall",
+          "elvis_real3d_negative",
+          "inward",
           "Justin - groove",
+          "justin - quite nice",
           "justin - scope 3d ring thing",
           "justin - sexyfast",
           "justin - spiro",
           "justin - superscope neatness",
           "justin-new2",
+          "Many colors",
           "mig - Spirostar - Negster.",
           "mig-new4",
-          "Threesome"
+          "Mosaical rainbow",
+          "new2",
+          "Nic01 - Rototronik",
+          "Non yellow tiles road",
+          "outandin3",
+          "smooth operator (too cool rmx) by nemoorange",
+          "Tuggummi - Aqua-fumes",
+          "Tuggummi - Magma Flow II",
+          "Tuggummi -Aqua-fumes",
+          "UnConeD - Seismogrid",
+          "Waves",
+          "Zen-X -Early Doctor Who"
         ]
       }
     }

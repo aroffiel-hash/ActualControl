@@ -9,7 +9,7 @@ Then each preset is classed:
   missing  uses effects webvs lacks (listed by effect)
   image    needs a picture file that is not in the folder or in webvs's built-in pack
 
-Usage: avs_build.py JSON_DIR AVS_DIR WEBVS_RES_DIR OUT_DIR [--allow Movement,Blur]
+Usage: avs_build.py JSON_DIR AVS_DIR WEBVS_RES_DIR OUT_DIR [--allow Movement,Blur,FastBrightness,Bump,Water]
 Writes OUT_DIR/report.json and, for every ok preset, OUT_DIR/presets/<id>.json plus the images it uses in OUT_DIR/res/.
 """
 import json, os, re, sys, shutil, collections, unicodedata
@@ -18,6 +18,14 @@ WEBVS = {"EffectList", "ClearScreen", "MovingParticle", "Picture", "SuperScope",
          "ColorMap", "Convolution", "DynamicMovement", "FadeOut", "Invert", "Mirror", "Mosaic", "UniqueTone",
          "BufferSave", "GlobalVar"}
 SET_ASIDE = {"Comment", "CustomBPM", "SetRenderMode"}
+# Round 8: effects webvs lacks that tv-app/scenes/music/avs.js registers itself (counted only when allowed)
+OURS = {"FastBrightness", "Bump", "Water"}
+# Round 8 unit fixes: the converter keeps AVS slider units. FadeOut speed is 0..92 (per-frame step of n/255), which
+# webvs reads as a 0..1 fraction (and then never fades); it becomes our exact AvsFadeOut. MovingParticle distance
+# is 1..32 in AVS (fraction x32 of the screen); webvs wants 0..1.
+ALWAYS = {"AvsFadeOut"}
+# Movement runs on a coarse grid (cells this many px on the 960x540 canvas: 32 x 18), not per pixel
+GRID_PX = 30
 RENAME = {"ConvolutionFilter": "Convolution", "TexerII": "Texer", "GlobalVariables": "GlobalVar"}
 # blend spellings: converter -> webvs (BlendMode / ELBlendMode). The last four have no webvs equivalent: nearest look.
 BLEND = {"REPLACE": "REPLACE", "MAXIMUM": "MAXIMUM", "ADDITIVE": "ADDITIVE", "Additive": "ADDITIVE",
@@ -62,7 +70,8 @@ BLUR = {"LIGHT": [0, 1, 0, 1, 12, 1, 0, 1, 0], "MEDIUM": [0, 1, 0, 1, 4, 1, 0, 1
 
 
 def movement_and_blur(c, notes):
-    """Round 7: Movement and Blur written as webvs's own DynamicMovement and Convolution. Returns None to drop."""
+    """Round 7: Movement and Blur written as webvs's own DynamicMovement and Convolution. Returns None to drop.
+    Round 8: the Movement map is evaluated on a 32 x 18 grid and interpolated (AVS also uses a fixed map)."""
     if c["type"] == "Blur":
         if c.get("blur") not in BLUR:
             return None
@@ -78,7 +87,8 @@ def movement_and_blur(c, notes):
         notes.add("Movement source-mapped drawn as a normal (destination) map")
     polar = c.get("coordinates", "POLAR") == "POLAR" or re.search(r"\b[rd]\s*=", code)
     return {"type": "DynamicMovement", "code": {"init": "", "perFrame": "", "onBeat": "", "perPixel": code},
-            "coord": "POLAR" if polar else "CARTESIAN", "bFilter": bool(c.get("bilinear", True)), "noGrid": True,
+            "coord": "POLAR" if polar else "CARTESIAN", "bFilter": bool(c.get("bilinear", True)), "noGrid": False,
+            "gridW": GRID_PX, "gridH": GRID_PX, "_px": True,
             "blend": c.get("output") == "50/50", "compat": True}
 
 
@@ -123,6 +133,11 @@ def fix(comps, notes, images, allow):
                 code["perPixel"] = code.pop("perPoint")
             c["coord"] = "RECT" if c.get("coord") == "CARTESIAN" else "POLAR"
             c["compat"] = True; c["noGrid"] = False
+            # AVS stores the grid as a cell COUNT (0 = its default 16); webvs reads gridW/gridH as cell SIZE in px
+            # (so a count of 1 became a cell per pixel, ~500k cells). Convert for the 960 x 540 canvas.
+            if not c.pop("_px", False):
+                gw, gh = c.get("gridW") or 16, c.get("gridH") or 16
+                c["gridW"] = max(8, round(960 / max(1, gw))); c["gridH"] = max(8, round(540 / max(1, gh)))
             if c.get("buffer"):
                 notes.add("DynamicMovement source buffer ignored")
         elif t == "Convolution":
@@ -148,7 +163,11 @@ def fix(comps, notes, images, allow):
                 images.add(c["imageSrc"])
             if "code" in c and "perPoint" not in c["code"] and "perPixel" in c["code"]:
                 c["code"]["perPoint"] = c["code"].pop("perPixel")
-        if t not in WEBVS:
+        if t == "FadeOut":
+            c["type"] = t = "AvsFadeOut"; c["speed"] = float(c.get("speed", 16))
+        elif t == "MovingParticle" and isinstance(c.get("distance"), (int, float)) and c["distance"] > 1:
+            c["distance"] = c["distance"] / 32.0
+        if t not in WEBVS and t not in ALWAYS and not (t in OURS and t in allow):
             missing.add(t)
         out.append(c)
     comps[:] = out

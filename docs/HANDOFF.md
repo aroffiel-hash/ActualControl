@@ -101,8 +101,10 @@ Full list: docs/decisions.md.
 | Mac launch agent | done; Mac restart test pending | movie-sharing.md |
 | Phone power-cycle | not started | phone-setup.md |
 | Phase 6 probe app + step 6 | done | phase6.md, tv_round_4 |
-| Phase 6b ambient scenes | done: 5 tiles (Ink, Lava lamp, Stars, Interference, Trails), rotation, brightness; Fluid waits for the owner | tv_round_6, photos/ambient |
+| Phase 6b ambient scenes | done: 5 tiles (Ink, Lava lamp, Stars, Interference, Trails), rotation, brightness; Fluid: no tile (owner) | tv_round_6, photos/ambient |
 | Music mode | done: YouTube / phone / Mac audio in 10 s WAV segments, 6 WebGL visualizers (19 presets, all >= 43 fps), 10/10 transport checks | tv_round_6, photos/music |
+| AVS presets (owner's Winamp folder) | done and closed: 26 presets on the AVS chip via webvs, all >= 24 fps; Milkdrop/Alchemy tuned to reference stills | tv_round_7, tv_round_8, photos/music/r8_* |
+| Phone Music folder | done: storage granted over adb, lists and plays | tv_round_8 |
 | Screen section (remote) | done: ambient row + music card, tiles from config.json "screen", ids from tv-app/scenes/manifest.json | tv_round_6, photos/screen |
 
 ## 7. Backlog (priority order)
@@ -111,15 +113,10 @@ Full list: docs/decisions.md.
 3. Hold-button bug (one hold sent 1 press where repeat sent 6).
 4. Trackpad gestures and volume drag, tested by touch on the iPhone.
 5. RETURN-hold exit of the TV app (untested).
-6a. AVS (round 7): 10 of the owner's Winamp AVS presets play through vendored webvs (tv-app/scenes/music/avs/,
-   PATCHES.md lists the changes). Next levers, in order: Movement on a grid instead of per pixel; Fast Brightness,
-   Bump and Water as build-time translations or webvs components (~67 more presets); the 7 that render wrong.
-   Rebuild: avs-file-decoder (Node) -> tools/avs_build.py --allow Movement,Blur -> probe on the panel.
-6. Fluid tile: still the owner's call. All 19 visualizer presets are kept (owner), each with an "in rotation" tick.
-   Tiles are config.json "screen" entries; a new scene is one file in tv-app/scenes/ambient|music/ + a manifest line.
-6a. Reference pairs: the owner's Milkdrop and Alchemy shots are not on the Mac; with them, make side-by-side photos
-    and tune Milkdrop "Liquid" / "Radial".
-6b. Phone music folder (~/storage/shared/Music) needs termux-setup-storage: a prompt on the phone, owner's OK first.
+6a. AVS is closed (round 8: 26 presets) unless the owner asks. If he does: Roto Blitter, Simple, Colorfade (~70 more
+   presets complete), then why several fast presets draw a white or flat screen. Rebuild: avs-file-decoder (Node)
+   -> tools/avs_build.py --allow Movement,Blur,FastBrightness,Bump,Water -> probe on the panel. PATCHES.md lists changes.
+6b. Recalibrate tools/eyes.py if the phone stays where it moved during round 8 (the fixed crop gives black frames).
 6c. Fix the frame meter for scenes with a frame cap (it reported 243 fps for trails at fps=30).
 7. TV as a display (Mac screen to TV).
 8. Whisper subtitles for films without them.

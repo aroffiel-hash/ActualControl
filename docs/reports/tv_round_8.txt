@@ -1,0 +1,237 @@
+ActualControl - TV round 8: AVS final pass, reference tuning, phone storage
+Date: 2026-12-17. TV muted the whole time (volume 10, mute on). App versions 1.0.30-1.0.35. Same track as rounds 6-7.
+
+SUMMARY
+- AVS: 26 of the owner's presets now play on the TV (round 7: 10). They are the AVS chip's preset list, with
+  thumbnails and in-rotation ticks. AVS is closed unless the owner asks for more.
+- Final count of the 526 .avs files: 525 convert; 151 use only effects we can draw; of those 26 kept,
+  43 too heavy, 41 hold 24 fps but draw wrong on the panel, 41 fail inside webvs. The other 374 need an
+  effect or picture we don't have (1 is damaged).
+- The biggest win was not the per-pixel Movement but a unit mistake: Dynamic Movement grid sizes were read as
+  pixel sizes instead of cell counts, so some presets drew ~500,000 grid cells a frame.
+- Milkdrop (Liquid, Kaleido) and Alchemy (Ring, Line) were tuned against reference stills; side-by-side sheet in
+  docs/photos/music/r8_reference_pairs.jpg.
+- Phone storage is granted; the phone's Music folder lists and plays through Music mode. The USB cable can come out.
+- Fluid: no tile (owner's decision).
+
+0. BEFORE THE AVS WORK
+   Phone storage: adb pm grant com.termux READ/WRITE_EXTERNAL_STORAGE -> both granted=true. termux-setup-storage
+     over ssh made no links (it waits for a dialog), so ~/storage/shared and ~/storage/music were linked by hand to
+     /storage/emulated/0 and its Music folder. A copied test MP3 listed in Music mode as a phone file and played
+     on the TV; the copy was deleted afterwards.
+   References: 3 Milkdrop stills (Wikimedia Commons, BSD) and 3 Alchemy frames/thumbnails (YouTube) in
+     ~/Downloads/dot_plane/ with notes.txt of source URLs. Three tuning passes (1.0.30-1.0.32):
+     Liquid toward "Spikeball", Kaleido toward "Mandala Chasers", Alchemy Ring and Line toward the two Alchemy
+     frames. Added to the feedback engine: a background colour that the decay settles toward, and subtractive
+     painting (for dark shapes). Final fps: Liquid 53.1, Kaleido 56.0, Ring 51.9, Line 55.5.
+     Caveat: the panel photos carry window glare and the phone's auto white balance, so colours in the sheet
+     are close, not exact; I stopped after 3 passes.
+
+1. MOVEMENT ON A COARSE GRID
+   Movement (static) now runs as a Dynamic Movement on a 32 x 18 grid (30 px cells on the 960 x 540 canvas),
+   interpolated between grid points, instead of per pixel.
+   While checking the 8 "GPU-bound" presets from round 7 I found the real cost: AVS stores Dynamic Movement's
+   grid as a cell COUNT; webvs reads the same number as a cell SIZE in pixels. A 1 x 1 grid became one cell per
+   pixel. Fixed at build time (count -> 960/count by 540/count px).
+   The 8 from round 7 (fps before -> after both fixes):
+     shroom 2.8 -> 29.6; if 60s were 90s 2.7 -> 35.8; mig - Fizzypop - Fuzzy Vapors 5.6 -> 33.5;
+     p-k - bumpy 12.2 -> 18.9; mig - Downgrooves 21.2 -> 21.4; mig - Inner Sanctum 21.1 -> 21.6;
+     mig - Petallurgy X 20.4 -> 19.3; mig - Dissolvo 25.1 (not rerun; draws one flat red).
+   The three that became fast draw an empty or flat screen on the panel, so none of the 8 is kept.
+
+2. FAST BRIGHTNESS, BUMP AND WATER
+   Written for this app as webvs components (tv-app/scenes/music/avs.js); details in avs/PATCHES.md.
+   Fast Brightness is exact; Water follows AVS's rule; Bump is close, not exact (falloff and scale approximated,
+   no "show dot"). Also fixed two unit mistakes in the converter output: Fade Out speed (webvs never faded) and
+   Moving Particle distance (AVS 1..32, webvs 0..1).
+   Presets that use only drawable effects: 80 -> 151 (71 newly complete: Fast Brightness 29, Water 24, Bump 23).
+   All 151 were run 15 s on the panel with a photo, then the heavy ones again on the final build.
+
+3. THE 7 THAT DREW WRONG IN ROUND 7
+   One cause for five of them: Fade Out never fired (duo - alienated, superspiro, Twirst - Stable turned white)
+   and Moving Particle sat off screen (Shaggadelic Baby, smokeflowers). Both fixed. On the panel:
+     elvis_real3d_superspiro now draws correctly, but at 21.6 fps (below 24) -> not kept.
+     mig - Twirst - Stable now shows its line but little else; duo - alienated is still white;
+     lone - Shaggadelic Baby and mig - smokeflowers still draw nothing visible.
+     Tuggummi - Pina Colada and S_KuPeRS - Texering 002 (Texer / ColorMap plugins) left as they are.
+   So the fix was real but did not bring any of the 7 into the kept list.
+
+4. LITE SCOPES (SuperScope capped at 256 points, per-point script every other frame)
+   Tried on the 46 heavy presets that spend >= 70% of each frame in scripts. 16 then held 24 fps for the
+   full 15 s (e.g. A duck on the dancefloor 5.4 -> 32.1, smooth operator 2.7 -> 26.6, UnConeD - Zero-G Maze
+   5.6 -> 32.1). 5 of the 16 still look right and are kept with lite on: elvis_real3d_negative, Nic01 -
+   Rototronik, UnConeD - Seismogrid, Tuggummi - Magma Flow II, smooth operator (too cool rmx). The other 11
+   draw a white or flat screen. 30 stay below 24 fps even with lite.
+
+5. FINAL COUNTS (526 files)
+     1  damaged file (justin - laser light)
+   369  need an effect we don't draw (presets needing each: Roto Blitter 104, Simple 86, Colorfade 75, Blitter Feedback 53, Text 39,
+        Brightness 38, Starfield 34, Color Modifier 34, Interleave 20, Dynamic Distance Modifier 20, ...)
+     5  need a picture file that isn't in the folder
+   151  drawable:
+         26  KEPT (>= 24 fps for the full 15 s and drawing correctly)
+         43  too heavy
+         41  hold 24 fps but draw wrong on the panel
+         41  fail inside webvs (shader or script gaps)
+   Round 7's keepers: 9 of 10 still pass; Threesome dropped to 21.1 fps (the Fade Out fix makes it draw more)
+   and is out.
+
+KEPT PRESETS (final build 1.0.35; fps over 15 s after a seek to 30 s; busy = share of each frame in JS)
+   preset                                          fps    min  busy%  why it plays now
+   elvis_real3d_beatspiral                        39.2   33.3   77.2  kept in round 7
+   elvis_real3d_freefall                          27.6   27.2   89.8  round 7: too heavy or wrong; now Fade Out / particle fix
+   elvis_real3d_negative                          41.1   31.1   78.1  round 7: too heavy or wrong; now lite scopes + grid-count fix
+   inward                                         40.0   38.9   31.3  newly complete: needs Water
+   Justin - groove                                52.0   50.0   71.6  kept in round 7
+   justin - quite nice                            50.4   47.4   71.4  newly complete: needs Water
+   justin - scope 3d ring thing                   50.5   49.3   68.9  kept in round 7
+   justin - sexyfast                              36.8   35.8   79.9  kept in round 7
+   justin - spiro                                 47.8   42.0   69.0  kept in round 7
+   justin - superscope neatness                   43.3   39.8   79.5  kept in round 7
+   justin-new2                                    54.7   52.4   58.0  kept in round 7
+   Many colors                                    34.8   34.4   18.2  newly complete: needs Water
+   mig - Spirostar - Negster.                     27.4   27.2   81.8  kept in round 7
+   mig-new4                                       29.8   28.9   82.8  kept in round 7
+   Mosaical rainbow                               33.6   33.3   82.6  newly complete: needs Water
+   new2                                           41.8   41.0   28.9  newly complete: needs Water
+   Nic01 - Rototronik                             39.2   36.0   83.0  round 7: too heavy or wrong; now lite scopes + grid-count fix
+   Non yellow tiles road                          32.0   31.8   83.1  newly complete: needs Water
+   outandin3                                      33.9   32.9   23.6  newly complete: needs Water
+   smooth operator (too cool rmx) by nemoorange   25.8   24.5   86.0  newly complete: needs Bump (lite)
+   Tuggummi - Aqua-fumes                          33.7   32.7   73.6  newly complete: needs Bump
+   Tuggummi - Magma Flow II                       27.3   25.3   76.0  newly complete: needs Bump (lite)
+   Tuggummi -Aqua-fumes                           32.3   30.9   76.0  newly complete: needs Bump
+   UnConeD - Seismogrid                           30.1   29.4   84.8  round 7: too heavy or wrong; now lite scopes + grid-count fix
+   Waves                                          29.9   29.8   82.4  round 7: too heavy or wrong; now Fade Out / particle fix
+   Zen-X -Early Doctor Who                        33.6   32.5   79.2  newly complete: needs Bump
+
+TOO HEAVY (below 24 fps at some point in the 15 s; final build)
+   preset                                            fps    min  busy%  lite
+   duo - abstract existence                         25.1   23.8   89.8   yes
+   UnConeD - Plankton                               24.4   23.7   88.7   yes
+   D&L - Life Is Violated                           24.2   23.3   83.4   yes
+   urban score (1972-smooth operator remix) by t-   24.2   23.7   13.0      
+   Threesome                                        23.6   23.1   86.8   yes
+   fÜk - ice cube                                  22.5   19.9   85.9   yes
+   el-vis - soundscape III (sk                      22.4   21.1   89.6   yes
+   Planes                                           22.2   21.9   89.9   yes
+   mig - Flipper - Propellorheads                   22.1   21.5   89.4   yes
+   mig - Go Round - Sliced Innards                  21.9   21.7   87.6   yes
+   mig - Hayez - Peacock                            21.9   21.2   85.1   yes
+   elvis_real3d_superspiro                          21.6   21.6   88.3      
+   mig - Inner Sanctum - Stadium Lighting           21.6   21.5   16.4      
+   mig - Downgrooves - Colors In The Groovular      21.4   20.2   15.0      
+   duo - Alienated (evilrice trinity tron remix)    21.2   20.5   86.4   yes
+   el-vis - soundscape III (skupers remix)          20.9   20.2   87.5   yes
+   mig - Disappearing Pieces                        20.9   20.8   12.8      
+   mig - Widget                                     20.8   19.5   83.6   yes
+   S_KuPeRS - Hexual Healing                        20.8   19.5   88.3   yes
+   Anothr scope in the wall                         20.6   19.3   89.4   yes
+   mig - JuJu Petals - Hunting For Guppies          20.3   19.0   24.9      
+   mig - Quadrophonicxz - Chlorocontrol             20.2   19.7   88.6   yes
+   mig - Wriggle - Fire Underwater                  20.0   19.8   14.1      
+   UnConeD - Daedalus                               20.0   19.1   89.6   yes
+   mig - Orbis - Cheese Grater                      19.5   19.3   17.4      
+   mig - Petallurgy X                               19.3   18.1   26.0      
+   duo - technohedron                               19.0   18.4   90.5   yes
+   p-k - bumpy                                      18.9   18.5   10.1      
+   elvis_real3d_sentinel                            18.5   18.5   90.8   yes
+   mig - Pingo - Quadrille                          17.4   17.2   12.1      
+   mig - Bucketfuls - Crashdancer                   17.2   17.1   88.5   yes
+   amphirion - Ex Deux Mechanica                    17.0   16.6   91.9   yes
+   elvis_real3d_zeroG                               17.0   16.7   89.8   yes
+   mig - Pingo - Shuriken                           16.7   16.3   14.6      
+   mig - Auntieant - Mycroft                        16.1   15.4   91.4   yes
+   mig - Seasick                                    16.1   15.4   13.8      
+   mig - Corporealis - Operation                    14.7   13.7   92.3   yes
+   elvis_real3d_sunflowers                          13.2   12.9   93.3   yes
+   fÜk - cube                                      11.4   11.2   93.3   yes
+   fUk - cube                                       10.4    8.6   93.8   yes
+   UnConeD - Silk Strings                            8.7    8.6   92.8   yes
+   splendora                                         8.2    7.9   92.8   yes
+   s_kupers - the revenge of mt. doom                6.1    6.0   94.8   yes
+
+HOLD 24 FPS BUT DRAW WRONG ON THE PANEL (white screen, one flat colour, or nothing drawn)
+   A duck on the dancefloor                         32.1  (lite)
+   abstraktion eins                                 31.4
+   abstraktion eins (be somewhere rmx) by nemoora   27.4
+   aphrod1zer                                       29.2
+   aphrodi2er by yathosho                           28.6
+   beautifully nothing                              30.9
+   delirium (fever dream rmx) by nemoorange         28.1
+   duo - alienated                                  29.4
+   duo - just another surface                       25.5  (lite)
+   duo - the happy dance II                         27.5  (lite)
+   duo - warm freeform                              30.9  (lite)
+   fUk - ice cube                                   24.7  (lite)
+   hemoglobin                                       32.5
+   homogenic (nucleus remix) by unconed             39.0
+   homogenic ii by yathosho                         31.0
+   if 60s were 90s                                  35.8
+   liquimorph                                       34.5
+   lone - Dying Pulsar                              44.4
+   lone - Shaggadelic Baby                          58.1
+   looe il fitk (1972 remix) by t-k                 24.9
+   metamorphosis (handlewithcare remixed) by yath   24.8
+   metropolis (krypton rmx) by nemoorange           32.8
+   mig - Dissolvo                                   25.1
+   mig - Fizzypop - Fuzzy Vapors                    33.5
+   mig - hope and glory - The Rising Sun            32.2
+   mig - JuJu Petals - Tossing Pebbles In The Pon   26.0
+   mig - smokeflowers                               33.0
+   mig - Twirst - Stable                            27.2
+   Pinkish cells                                    25.2  (lite)
+   polymorphium                                     29.1
+   positivity                                       31.8
+   psilocin (avs-king remix) by avs-king            35.0
+   S_KuPeRS - Texering 002                          52.6
+   shroom                                           29.6
+   shroom by nemoorange                             33.8
+   smooth operator                                  26.6  (lite)
+   Tuggummi - Kaleidofied                           28.1  (lite)
+   Tuggummi - Pina Colada                           49.4
+   Tuggummi - Shiny metal curves                    25.5  (lite)
+   Tuggummi - Square Minded                         35.3  (lite)
+   UnConeD -  Zero-G Maze                           32.1  (lite)
+   (41)
+
+FAIL TO LOAD OR DRAW IN WEBVS
+   13  shader: pow() int/float overload (webvs GLSL output)
+       Degnic - Retrowall (Yathosh; Degnic - Retrowall (Yathosho's Supermicrocosm); S_KuPeRS - Chinook; s_kupers - gace; skupers - chinook (exclusiv; skupers - chinook (exclusive version); Tuggummi - Multiple Orgasms; Tuggummi - Odour Control; UnConeD - Containment; UnConeD - Mister Santa; UnConeD - Speeder 3K; UnConeD - TC Plasma; UnConeD -Zero-G Maze III
+    7  script: assign() not in webvs
+       EL-VIS - Molecules (S_KuPeR; EL-VIS - Molecules (S_KuPeRS Remix); el-vis - spindle; Tuggummi - Worm-O-Rama (Raz; Tuggummi - Worm-O-Rama (Raz Remix); UnConeD - Butterfly Caught; UnConeD - Zero-G Maze II
+    6  shader: ';' syntax error (webvs GLSL output)
+       Degnic - Fury (extreme remix) by fsk; lone - Wind in mind; S_KuPeRS - ...hidden track...; S_KuPeRS - hidden track; yathosho - fabric (skupers ; yathosho - fabric (skupers remix)
+    5  script: parse error (webvs grammar)
+       Tuggummi - Let me out!; UnConeD - Don't Trip and Drive; UnConeD - Neon Coaster; UnConeD - Tie Tunnel SSC; UnConeD - Tokyo Bullet
+    3  webvs: scope point count went negative
+       el-vis - golden; Justin - groove 2; UnConeD - Goldie
+    2  script: loop() not in webvs
+       fUk - afterburner remix; fÜk - afterburner remix
+    2  script: getosc() with computed arguments
+       nixa - smell of music (skup; nixa - smell of music (skupers remix)
+    1  shader: bit-wise '&' not in GLSL ES 1.0
+       Amphirion - Geometric Sustinance
+    1  script: getkbmouse() (mouse input)
+       Neon
+    1  shader: % on ints
+       Yathosho - SKOGSKLOCKA(TM)
+   (41)
+
+CHIPS AND THUMBNAILS
+   The AVS chip's list now has the 26 presets, each with a thumbnail cut from its panel photo
+   (assets/thumbs/avs_0..25.jpg) and an in-rotation tick (default on). tools/deploy.sh pushed the new
+   manifest; the phone serves 26 names and 26 thumbnails. All 26 load without errors on the TV (1.0.35).
+
+PHOTOS
+   docs/photos/music/r8_avs_00..16_*.jpg - the 17 newly kept presets on the panel (OCR-checked, no text).
+   docs/photos/music/r8_reference_pairs.jpg - reference stills vs our Milkdrop and Alchemy presets.
+   All 151 + 93 run photos are in ~/Downloads/ActualControl_TV_photos/avs_r8a and avs_r8b (not in the repo).
+
+NOTES
+   - The phone moved while on USB. tools/eyes.py's fixed screen crop gave black images, so this round used a
+     session-only override of its crop and perspective. If the phone stays where it is now, eyes.py needs
+     recalibrating; a window reflection now covers the top of the screen in every photo.
+   - AVS is closed unless the owner asks. Next steps if he does: Roto Blitter, Simple and Colorfade (they would
+     complete about 70 more presets), and a look at why several fast presets draw a white or flat screen.
+

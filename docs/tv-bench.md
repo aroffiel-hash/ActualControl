@@ -134,3 +134,20 @@ on the panel, same track. Full table in docs/reports/tv_round_7.txt.
 
 Measuring note: a scene that draws nothing reads 400-490 fps on this TV (frame callbacks run unthrottled when
 nothing changes on screen), so such rows are failures, not fast.
+
+## Round 8: AVS final pass (TV app 1.0.33-1.0.35)
+
+Added Fast Brightness, Water and Bump as webvs components; fixed three unit mistakes in the converted presets
+(Fade Out speed, Moving Particle distance, Dynamic Movement grid count read as pixel size); Movement on a 32 x 18
+grid; "lite" scopes (256 points, per-point script every other frame) for script-bound presets. Full tables in
+docs/reports/tv_round_8.txt.
+
+| Group (151 drawable presets) | Presets | Result |
+|---|---|---|
+| Kept (steady >= 24 fps, draws correctly) | 26 | 24.5-52.4 fps minimum; 5 of them with lite scopes |
+| Holds 24 fps but draws wrong (white / flat / empty) | 41 | not shipped |
+| Too heavy (dips below 24) | 43 | 6-25 fps; 30 still too heavy with lite |
+| Fails in webvs (shader or script gaps) | 41 | draws nothing |
+
+Grid-count fix, worst cases: shroom 2.8 -> 29.6 fps, if 60s were 90s 2.7 -> 35.8, Fizzypop 5.6 -> 33.5.
+Lite scopes: A duck on the dancefloor 5.4 -> 32.1, smooth operator 2.7 -> 26.6, Zero-G Maze 5.6 -> 32.1.

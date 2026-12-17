@@ -4,8 +4,25 @@
 "name": "elvis_real3d_beatspiral"
 },
 {
+"id": "elvis-real3d-freefall",
+"name": "elvis_real3d_freefall"
+},
+{
+"id": "elvis-real3d-negative",
+"name": "elvis_real3d_negative",
+"lite": true
+},
+{
+"id": "inward",
+"name": "inward"
+},
+{
 "id": "justin-groove",
 "name": "Justin - groove"
+},
+{
+"id": "justin-quite-nice",
+"name": "justin - quite nice"
 },
 {
 "id": "justin-scope-3d-ring-thing",
@@ -28,6 +45,10 @@
 "name": "justin-new2"
 },
 {
+"id": "many-colors",
+"name": "Many colors"
+},
+{
 "id": "mig-spirostar-negster",
 "name": "mig - Spirostar - Negster."
 },
@@ -36,7 +57,55 @@
 "name": "mig-new4"
 },
 {
-"id": "threesome",
-"name": "Threesome"
+"id": "mosaical-rainbow",
+"name": "Mosaical rainbow"
+},
+{
+"id": "new2",
+"name": "new2"
+},
+{
+"id": "nic01-rototronik",
+"name": "Nic01 - Rototronik",
+"lite": true
+},
+{
+"id": "non-yellow-tiles-road",
+"name": "Non yellow tiles road"
+},
+{
+"id": "outandin3",
+"name": "outandin3"
+},
+{
+"id": "smooth-operator-too-cool-rmx-by-nemoorange",
+"name": "smooth operator (too cool rmx) by nemoorange",
+"lite": true
+},
+{
+"id": "tuggummi-aqua-fumes",
+"name": "Tuggummi - Aqua-fumes"
+},
+{
+"id": "tuggummi-magma-flow-ii",
+"name": "Tuggummi - Magma Flow II",
+"lite": true
+},
+{
+"id": "tuggummi-aqua-fumes-2",
+"name": "Tuggummi -Aqua-fumes"
+},
+{
+"id": "unconed-seismogrid",
+"name": "UnConeD - Seismogrid",
+"lite": true
+},
+{
+"id": "waves",
+"name": "Waves"
+},
+{
+"id": "zen-x-early-doctor-who",
+"name": "Zen-X -Early Doctor Who"
 }
 ]

@@ -29,3 +29,19 @@ avsres_* ones are webvs's built-in pack and ship with it; the other eleven (flow
 sv_architectimage_256, sv_architectimage_buffer, sv_texer_simplefade, tug_3dpack_texer4, tug_bit2_texer5,
 tug_ti_texer2, whacko6-06, whacko6-07) are only used by presets that need an effect webvs lacks, so none ships yet;
 tools/avs_build.py copies a texture into music/avs/res/ automatically when a preset that uses it becomes playable.
+
+## AVS presets that ship (round 8, 26)
+
+Authors as the file names give them; the .avs files carry no author field. Presets whose name names no author are
+listed under "author not named in the file".
+
+- elvis (el-vis): elvis_real3d_beatspiral, elvis_real3d_freefall, elvis_real3d_negative
+- Justin: Justin - groove, justin - quite nice, justin - scope 3d ring thing, justin - sexyfast, justin - spiro,
+  justin - superscope neatness, justin-new2
+- mig: mig - Spirostar - Negster., mig-new4
+- Nic01: Nic01 - Rototronik
+- nemoorange: smooth operator (too cool rmx) by nemoorange
+- Tuggummi: Tuggummi - Aqua-fumes, Tuggummi -Aqua-fumes, Tuggummi - Magma Flow II
+- UnConeD: UnConeD - Seismogrid
+- Zen-X: Zen-X -Early Doctor Who
+- Author not named in the file: inward, Many colors, Mosaical rainbow, new2, Non yellow tiles road, outandin3, Waves
