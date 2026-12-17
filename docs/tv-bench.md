@@ -111,8 +111,8 @@ Music visualizers (same track, photos at t = 44 s, docs/photos/music/r6_*):
 |---|---|---|---|
 | Milkdrop, 8 presets | 960x540 | 53.5-57.5 (50.4-57.4) | 11-15% |
 | Alchemy, 2 presets | 960x540 | 55.0-56.2 (54-55) | 10-11% |
-| Dot Plane, 5 presets | 1280x720 | 57.0-58.1 (55.8-57.5) | 8-10% |
-| Dot Plane Fuzz | 1280x720 | 43.5 (41.7) | 9% |
+| Dot Plane Clockwise / CounterClockwise / Static (as in the .avs files) | 1280x720 | 53.4-56.7 (48.3-55.6) | 8-13% |
+| Dot Plane Dots / Fuzz / The Shakes (kept frame) | 1280x720 | 42.0-43.7 (40.8-43.5) | 9% |
 | Bars and Waves | 1280x720 | 47.4 (37.2) | 13% |
 | Battery | 1280x720 | 45.0 (44.8) | 17% |
 | Ambience | 960x540 | 55.9 (54.4) | 10% |

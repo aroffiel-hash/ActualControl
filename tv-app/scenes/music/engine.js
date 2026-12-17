@@ -239,11 +239,25 @@
       window.SCENE_OPTS = { vis: name, preset: VIS.presetName(), w: G.W, h: G.H };
       report();
     },
-    // auto-rotate walks every module and every preset in turn
+    // auto-rotate (and the beat change) walk every preset of every module in turn, leaving out the ones the owner
+    // switched off ("vis:n" in VIS.skip). With everything switched off nothing changes.
+    skip: {},
     step: function () {
-      var m = VIS.mods[VIS.cur], n = m && m.presets ? m.presets.length : 1;
-      if (VIS.preset + 1 < n) VIS.use(VIS.cur, VIS.preset + 1);
-      else VIS.use(VIS.order[(VIS.order.indexOf(VIS.cur) + 1) % VIS.order.length], 0);
+      var pool = [];
+      VIS.order.forEach(function (name) {
+        var n = (VIS.mods[name].presets || [0]).length;
+        for (var i = 0; i < n; i++) if (!VIS.skip[name + ':' + i]) pool.push([name, i]);
+      });
+      if (!pool.length) return;
+      var at = -1;
+      pool.forEach(function (x, k) { if (x[0] === VIS.cur && x[1] === VIS.preset) at = k; });
+      if (at < 0) {      // the current one is switched off: the next included one after it in the full order
+        var key = VIS.order.indexOf(VIS.cur) * 100 + VIS.preset;
+        at = pool.length - 1;
+        for (var k = 0; k < pool.length; k++) if (VIS.order.indexOf(pool[k][0]) * 100 + pool[k][1] > key) { at = k - 1; break; }
+      }
+      var nx = pool[(at + 1) % pool.length];
+      if (nx[0] !== VIS.cur || nx[1] !== VIS.preset) VIS.use(nx[0], nx[1]);
     }
   };
   window.VIS = VIS;
@@ -274,6 +288,7 @@
         if (c.rotate !== undefined) { VIS.rotateMin = +c.rotate; VIS.rotatedAt = performance.now() / 1000; }
         if (c.overlay !== undefined) showOv = !!c.overlay;
         if (c.beat !== undefined) VIS.beatChange = !!c.beat;
+        if (c.skip) { VIS.skip = {}; c.skip.forEach(function (k) { VIS.skip[k] = true; }); }
         if (c.decoder === 'js' || c.decoder === 'native') DECODER = c.decoder;
         overlay();
       }
@@ -291,9 +306,7 @@
     // a beat-driven preset change: bass well above its own level for 0.4 s, at least 20 s after the last change
     var m = VIS.mods[VIS.cur];
     held = A.bass_att > 1.4 ? held + dt : 0;
-    if (VIS.beatChange && m && m.presets && m.presets.length > 1 && held > 0.4 && T - VIS.changedAt > 20) {
-      held = 0; VIS.use(VIS.cur, (VIS.preset + 1) % m.presets.length);
-    }
+    if (VIS.beatChange && m && held > 0.4 && T - VIS.changedAt > 20) { held = 0; VIS.step(); }
     if (!m) return;
     try { m.draw(G, A, T, dt); } catch (x) { sceneError(VIS.cur + ': ' + (x.message || x)); VIS.cur = ''; }
   }

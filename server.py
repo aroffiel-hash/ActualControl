@@ -1393,6 +1393,11 @@ svg.ic{width:16px;height:16px;vertical-align:-3px;margin-right:4px;fill:none;str
 .tile.now,.vchip.now,.pchip.now{border-color:var(--ok);box-shadow:0 0 16px #3ecf8e44}
 #scrline{font-weight:600}#scrd[open] #scrline{color:var(--ok)}
 #mu{border-top:1px solid #ffffff14;margin-top:12px;padding-top:6px}
+.plist{max-height:320px;overflow-y:auto;margin-top:4px;padding-right:2px}
+.prow{display:flex;align-items:center;gap:10px;width:100%;padding:6px;margin-top:6px;text-align:left;border:2px solid transparent;font-size:14px;font-weight:600}
+.prow img{width:96px;flex:none;aspect-ratio:16/9;object-fit:cover;border-radius:8px;background:#000}
+.prow .nm{flex:1;min-width:0}.prow label{display:flex;flex-direction:column;align-items:center;font-size:10px;font-weight:400;color:var(--dim);gap:3px}
+.prow input{width:22px;height:22px;accent-color:var(--ok)}.prow.now{border-color:var(--ok);box-shadow:0 0 16px #3ecf8e44}
 .chip{display:none;font-size:11px;color:var(--ok);font-weight:600}.pre button.on .chip{display:block}
 .seg{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;background:#0f121a;border-radius:14px;padding:4px}
 .seg button{border-radius:11px;border:2px solid transparent;padding:10px 0}
@@ -1921,7 +1926,7 @@ MUSIC_HTML = """<div id=mu>
  <div class=line><span>Volume</span><input type=range id=muvol min=0 max=100 step=5 value=80 aria-label="Music volume"></div>
  <div class=sub style="margin-top:10px">Visualizer</div>
  <div class=vchips id=muchips><!--VCHIPS--></div>
- <div class=vchips id=mupre hidden></div>
+ <div class=plist id=mupre hidden></div>
  <div class=line><span>Change every</span><select id=murot aria-label="Change visualizer every"><option value=0>never</option><option value=1>1 min</option><option value=2>2 min</option><option value=5>5 min</option><option value=10>10 min</option></select></div>
  <div class=line><span>Change on big beats</span><input type=checkbox id=mubeat checked></div>
  <div class=line><span>Title on screen</span><input type=checkbox id=muov checked></div>
@@ -1948,11 +1953,20 @@ function mshow(j){
   if(document.activeElement!==$('muvol'))$('muvol').value=j.volume;
   const onTv=j.on_tv&&j.tv&&j.tv.state;
   all('#muchips .vchip',b=>b.classList.toggle('now',!!onTv&&b.dataset.vis===j.vis));
-  const pv=mpre||j.vis,ps=j.visualizers[pv]||[],pb=$('mupre');
+  // the open chip's presets: picture, name, "in rotation" (auto-rotate and the beat change pick from every ticked preset)
+  const pv=mpre,ps=(pv&&j.visualizers[pv])||[],pb=$('mupre'),th=(j.thumbs||{})[pv]||[];
   if(pb.dataset.v!==pv+'|'+ps.join()){pb.dataset.v=pv+'|'+ps.join();pb.textContent='';
-    ps.forEach((p,i)=>{const b=document.createElement('button');b.className='pchip';b.textContent=p;b.dataset.i=i;b.onclick=()=>mcmd({op:'vis',name:pv,preset:i});pb.append(b)})}
-  all('#mupre .pchip',b=>b.classList.toggle('now',pv===j.vis&&Number(b.dataset.i)===j.preset));
-  pb.hidden=!(mpre&&ps.length>1);
+    ps.forEach((p,i)=>{const r=document.createElement('div');r.className='prow';r.dataset.i=i;r.setAttribute('role','button');
+      const im=document.createElement('img');im.alt='';im.loading='lazy';if(th[i])im.src=th[i];
+      const nm=document.createElement('span');nm.className='nm';nm.textContent=p;
+      const lb=document.createElement('label');const cb=document.createElement('input');cb.type='checkbox';cb.setAttribute('aria-label','Include '+p+' in rotation');
+      lb.append(cb,'in rotation');lb.onclick=e=>e.stopPropagation();
+      cb.onchange=()=>mcmd({op:'opts',include:[pv+':'+i,cb.checked]});
+      r.append(im,nm,lb);r.onclick=()=>mcmd({op:'vis',name:pv,preset:i});pb.append(r)})}
+  const off=j.rotation_off||[];
+  all('#mupre .prow',r=>{const i=Number(r.dataset.i);r.classList.toggle('now',!!onTv&&pv===j.vis&&i===j.preset);
+    const cb=r.querySelector('input');if(document.activeElement!==cb)cb.checked=!off.includes(pv+':'+i)});
+  pb.hidden=!pv;
   $('murot').value=String(j.rotate);$('muov').checked=j.overlay;$('mubeat').checked=j.beat;
   $('muqn').textContent=j.queue.length?'('+j.queue.length+')':'';
   const box=$('muq');box.textContent='';
@@ -1982,10 +1996,10 @@ $('muleave').onclick=()=>mcmd({op:'leave'});
 $('museek').oninput=()=>{mseeking=true;$('mut').textContent=mclock($('museek').value)};
 $('museek').onchange=()=>{mcmd({op:'seek',t:Number($('museek').value)});setTimeout(()=>mseeking=false,2500)};
 $('muvol').onchange=()=>mcmd({op:'opts',volume:Number($('muvol').value)});
-// a chip picks its visualizer; one with presets (Milkdrop, Alchemy, Dot Plane) also opens their list, a second tap folds it
-all('#muchips .vchip',b=>b.onclick=()=>{const v=b.dataset.vis,n=((mst&&mst.visualizers[v])||[]).length;
-  if(mst&&mst.vis===v){mpre=(n>1&&mpre!==v)?v:'';mshow(mst);return}
-  mpre=n>1?v:'';mcmd({op:'vis',name:v,preset:0})});
+// a chip opens the list of its presets (a second tap folds it) and, if another visualizer is on, switches to this one
+all('#muchips .vchip',b=>b.onclick=()=>{const v=b.dataset.vis;
+  if(mpre===v){mpre='';if(mst)mshow(mst);return}
+  mpre=v;if(mst)mshow(mst);if(mst&&mst.vis!==v)mcmd({op:'vis',name:v,preset:0})});
 $('murot').onchange=()=>mcmd({op:'opts',rotate:Number($('murot').value)});
 $('muov').onchange=()=>mcmd({op:'opts',overlay:$('muov').checked});
 $('mubeat').onchange=()=>mcmd({op:'opts',beat:$('mubeat').checked});
@@ -2006,6 +2020,13 @@ def thumb_url(name):
     except OSError:
         v = 0
     return f"/thumb/{name}.jpg?v={v}"
+
+
+def preset_thumbs():
+    """A picture per preset (thumbs/<vis>_<n>.jpg), else the visualizer's own chip picture."""
+    chip = {x["vis"]: x.get("thumb", x["vis"]) for x in screen_tiles()["visualizers"]}
+    return {v: [thumb_url(f"{v}_{i}") if os.path.exists(os.path.join(HERE, "thumbs", f"{v}_{i}.jpg")) else thumb_url(chip.get(v, v))
+                for i in range(len(ps))] for v, ps in MUSIC_VIS.items()}
 
 
 def screen_section():
@@ -2371,7 +2392,8 @@ def music_start(index, at=0.0):
             return False, msg
     MUSIC["asked"] = {"key": item["key"], "t": time.time()}
     base = QUEUE_URL.rsplit("/queue", 1)[0]
-    tvapp_send({"music": {"op": "opts", "volume": MUSIC["volume"], "rotate": MUSIC["rotate"], "overlay": MUSIC["overlay"], "beat": MUSIC["beat"], "decoder": MUSIC["decoder"]}})
+    tvapp_send({"music": {"op": "opts", "volume": MUSIC["volume"], "rotate": MUSIC["rotate"], "overlay": MUSIC["overlay"], "beat": MUSIC["beat"], "decoder": MUSIC["decoder"],
+                                     "skip": CONFIG.get("music_rotation_off", [])}})
     n = tvapp_send({"music": {"op": "load", "key": item["key"], "base": f"{base}/music/seg/{item['key']}/", "info": f"{base}/music/info/{item['key']}",
                               "title": job.get("title") or item.get("title"), "duration": job.get("duration") or item.get("duration"), "start": at}})
     # get the next one ready while this one plays
@@ -2449,8 +2471,18 @@ def music_cmd(body):
                 MUSIC[k] = bool(body[k])
         if body.get("decoder") in ("native", "js"):
             MUSIC["decoder"] = body["decoder"]
+        if "include" in body:          # {"include": ["milk:3", true|false]}: one preset in or out of auto-rotate; kept in config.json
+            key, on = str(body["include"][0]), bool(body["include"][1])
+            v, _, i = key.partition(":")
+            if v not in MUSIC_VIS or not i.isdigit() or int(i) >= len(MUSIC_VIS[v]):
+                return False, "no such preset"
+            off = [k for k in CONFIG.get("music_rotation_off", []) if k != key] + ([] if on else [key])
+            CONFIG["music_rotation_off"] = off
+            with open(CONFIG_FILE, "w") as f:
+                json.dump(CONFIG, f)
         if tv_on_music:
-            tvapp_send({"music": {"op": "opts", "volume": MUSIC["volume"], "rotate": MUSIC["rotate"], "overlay": MUSIC["overlay"], "beat": MUSIC["beat"], "decoder": MUSIC["decoder"]}})
+            tvapp_send({"music": {"op": "opts", "volume": MUSIC["volume"], "rotate": MUSIC["rotate"], "overlay": MUSIC["overlay"], "beat": MUSIC["beat"], "decoder": MUSIC["decoder"],
+                                     "skip": CONFIG.get("music_rotation_off", [])}})
         return True, "ok"
     return False, "unknown music command"
 
@@ -2574,7 +2606,7 @@ def music_state():
             "index": MUSIC["index"], "now": now and dict(now, **{k: v for k, v in music_info(now["key"]).items() if k in ("count", "done", "state", "duration", "msg", "title") and v}),
             "tv": MUSIC["tv"] if time.time() - MUSIC["tv_at"] < 15 else {}, "on_tv": TVAPP["scene"].split("?")[0] == "music" and bool(TVAPP["clients"]),
             "vis": MUSIC["vis"], "preset": MUSIC["preset"], "visualizers": MUSIC_VIS, "rotate": MUSIC["rotate"], "overlay": MUSIC["overlay"],
-            "volume": MUSIC["volume"], "beat": MUSIC["beat"], "latency": list(MUSIC["latency"])[-5:]}
+            "rotation_off": CONFIG.get("music_rotation_off", []), "thumbs": preset_thumbs(), "volume": MUSIC["volume"], "beat": MUSIC["beat"], "latency": list(MUSIC["latency"])[-5:]}
 
 
 def music_library():

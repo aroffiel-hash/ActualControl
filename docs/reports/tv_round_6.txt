@@ -121,3 +121,35 @@ OPEN / FOR THE OWNER
   - The two reference shots (Milkdrop, Alchemy), to make real side-by-side pairs.
   - Phone music folder ~/storage/shared/Music needs termux-setup-storage (a permission prompt on the phone);
     until then only ~/tv/music on the phone is listed. Not done: it needs your OK on the phone.
+
+ADDENDUM (same day): Dot Plane rechecked against the .avs files; all 19 presets kept, with a preset list per chip
+
+A. DOT PLANE, REREAD FROM THE SIX FILES
+  I parsed the files again effect by effect and found three things the first build got wrong:
+  - CounterClockwise tilt is -36 (I had 54).
+  - Each file stores a start angle (x32, degrees): 288.7, 46.3, 210.5, 218.5, 244.5, 235.75. For the presets that
+    don't spin (Static, Dots, The Shakes) that angle is the whole view; I had 0 for all of them.
+  - Dots, Fuzz and The Shakes switch "clear every frame" off. Their effects run on the kept frame in the file's order,
+    then the new dots go on top. The Shakes' Dynamic Shift moves the kept frame 1.4 px per frame in a direction that
+    turns slowly and jumps 2 rad on each beat (drifting trails), not the small wobble I had built.
+  Rotation speed now follows AVS (rotvel/5 degrees per frame, counted at 60 frames a second).
+  The kept frame fades (0.86 / 0.9 / 0.88), unlike AVS, so black stays black; without it the TV goes white.
+  Measured again on the TV (same track, t = 44 s):
+    Clockwise 53.4 (48.3) · CounterClockwise 56.7 (55.6) · Static 54.1 (53.4) · Dots 43.7 (43.5) ·
+    Fuzz 42.0 (41.8) · The Shakes 43.2 (40.8). All above 24.
+  Photo: docs/photos/music/r6_dotplane_six_from_avs.jpg (top: Clockwise, CounterClockwise, Static; bottom: Dots,
+  Fuzz, The Shakes).
+
+B. PRESETS ON THE REMOTE (owner: keep all 19, no hiding)
+  - Each visualizer chip opens a scrollable list of its presets: thumbnail from its own panel photo, name, and an
+    "in rotation" tick (on by default). Tap a row = that preset. A second tap on the chip folds the list.
+  - Auto-rotate and the beat change both pick from every ticked preset of every visualizer, in order.
+    The unticked ones are kept in config.json ("music_rotation_off").
+  - Tested on the TV: Liquid with Ember and Tunnel unticked, rotate every 1 min -> Vortex. Restored afterwards.
+  - Screenshot: docs/photos/screen/5_page_preset_list.jpg. TV app 1.0.23.
+
+C. STILL WAITING
+  - Reference shots: ~/Downloads/dot_plane/ still holds only the six .avs files, so there are no Milkdrop or
+    Alchemy pictures to pair with. When they arrive I'll make the pairs and tune Liquid and Radial/Alchemy.
+  - Phone Music folder: ~/storage does not exist yet (termux-setup-storage not granted). Once you allow it on the
+    phone, I'll check that the folder lists and plays.

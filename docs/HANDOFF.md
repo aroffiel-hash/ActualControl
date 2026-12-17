@@ -111,8 +111,8 @@ Full list: docs/decisions.md.
 3. Hold-button bug (one hold sent 1 press where repeat sent 6).
 4. Trackpad gestures and volume drag, tested by touch on the iPhone.
 5. RETURN-hold exit of the TV app (untested).
-6. Owner review of round 6 photos: which visualizer presets stay, whether Fluid gets a tile. Tiles are config.json
-   "screen" entries; a new scene is one file in tv-app/scenes/ambient|music/ + a line in scenes/manifest.json.
+6. Fluid tile: still the owner's call. All 19 visualizer presets are kept (owner), each with an "in rotation" tick.
+   Tiles are config.json "screen" entries; a new scene is one file in tv-app/scenes/ambient|music/ + a manifest line.
 6a. Reference pairs: the owner's Milkdrop and Alchemy shots are not on the Mac; with them, make side-by-side photos
     and tune Milkdrop "Liquid" / "Radial".
 6b. Phone music folder (~/storage/shared/Music) needs termux-setup-storage: a prompt on the phone, owner's OK first.

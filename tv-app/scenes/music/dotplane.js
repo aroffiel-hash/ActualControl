@@ -2,21 +2,25 @@
 // decoded byte by byte: effect id 1, rotation velocity, five colours, tilt angle). 128 x 64 GL points: each row is
 // one past spectrum (128 log bins), newest at the front, heights fall back slowly; colour runs through the five
 // AVS colours by height (green, blue, dark red, pink, salmon); point size grows with amplitude.
-// Extras the AVS presets stack on top: Dots = grain + mosaic on beat, Fuzz = roto-zoom feedback behind a fast spin,
-// The Shakes = grain + the whole image shaking in a small circle that jumps on each beat.
+// Read from the files (round 6 recheck): tilt, rotation speed (AVS adds rotvel/5 degrees per frame; we count 60 frames
+// a second), start angle (stored x32, in degrees: the whole view for the presets that don't spin), and "clear every
+// frame". Dots, Fuzz and The Shakes keep the last frame: their effects run on it in the file's order, then the new
+// dots go on top. Dots = mosaic on beat + grain, Fuzz = roto blitter, The Shakes = grain + Dynamic Shift
+// (x=sin(d)*1.4, y=1.4*cos(d) px each frame, d+=0.01, d+=2 on beat: the trails drift and turn on each beat).
+// Unlike AVS, the kept frame fades slowly so black stays black.
 (function () {
   var NX = 128, NZ = 64;
   var AVS_COLORS = [[24, 107, 28], [35, 10, 255], [116, 29, 42], [217, 54, 144], [255, 136, 107]];
   var PRESETS = [
-    { name: 'Clockwise', rotvel: -4, angle: 36 },
-    { name: 'CounterClockwise', rotvel: 3, angle: 54 },
-    { name: 'Static', rotvel: 0, angle: 29 },
-    { name: 'Dots', rotvel: 0, angle: 39, grain: 1, mosaic: 1 },
-    { name: 'Fuzz', rotvel: -10, angle: 39, feedback: 1 },
-    { name: 'The Shakes', rotvel: 0, angle: 39, grain: 1, shake: 1 }
+    { name: 'Clockwise', rotvel: -4, angle: 36, yaw: 9239 / 32, clear: 1 },
+    { name: 'CounterClockwise', rotvel: 3, angle: 36, yaw: 1482 / 32, clear: 1 },
+    { name: 'Static', rotvel: 0, angle: 29, yaw: 6736 / 32, clear: 1 },
+    { name: 'Dots', rotvel: 0, angle: 39, yaw: 6993 / 32, clear: 0, keep: { decay: .86 }, grain: 1, mosaic: 1 },
+    { name: 'Fuzz', rotvel: -10, angle: 39, yaw: 7825 / 32, clear: 0, keep: { zoom: 1.025, rot: .012, decay: .9, blur: .3 } },
+    { name: 'The Shakes', rotvel: 0, angle: 39, yaw: 7544 / 32, clear: 0, keep: { decay: .88 }, grain: 1, shift: 1 }
   ];
   var gl, P, post, F, grid, hb, heights = new Float32Array(NX * NZ), vel = new Float32Array(NX), cur = PRESETS[0],
-      head = 0, rot = 0, frameN = 0, d = 0, mos = 0, tgt;
+      head = 0, rot = PRESETS[0].yaw * Math.PI / 180, frameN = 0, d = 0, mos = 0, tgt;
   VIS.add({ name: 'dotplane', scale: 2 / 3, presets: PRESETS,
     init: function (G) {
       gl = G.gl;
@@ -52,7 +56,7 @@
         '  gl_FragColor = vec4(min(c, vec3(.92)), 1.); }');
       F = Feedback(G); tgt = G.fbo(G.W, G.H);
     },
-    setPreset: function (i) { cur = PRESETS[i]; },
+    setPreset: function (i) { cur = PRESETS[i]; rot = cur.yaw * Math.PI / 180; },
     draw: function (G, A, t, dt) {
       frameN++;
       if (frameN % 2 === 0) {          // a new row every other frame: about two seconds of history on screen
@@ -64,22 +68,26 @@
         }
         gl.bindBuffer(gl.ARRAY_BUFFER, hb); gl.bufferSubData(gl.ARRAY_BUFFER, head * NX * 4, heights.subarray(head * NX, head * NX + NX));
       }
-      rot += cur.rotvel * 3 * dt * Math.PI / 180;
-      var out = cur.feedback ? F.dst : tgt;
-      if (cur.feedback) F.step({ zoom: 1.025, rot: .012, decay: .9, blur: .3 });
-      else { G.target(tgt); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
+      var fr = Math.min(dt, .1) * 60;                       // AVS frames this frame stands for
+      rot += cur.rotvel / 5 * fr * Math.PI / 180;
+      if (cur.shift) d += .01 * fr + (A.beat ? 2 : 0);
+      var out = cur.clear ? tgt : F.dst;
+      if (!cur.clear) {                                     // the kept frame, with the effects that come before the dots
+        var k = cur.keep, o = { zoom: k.zoom || 1, rot: k.rot || 0, decay: k.decay, blur: k.blur || 0 };
+        if (cur.shift) { o.dx = Math.sin(d) * 1.4 * fr / 640; o.dy = Math.cos(d) * 1.4 * fr / 480; }
+        F.step(o);
+      } else { G.target(tgt); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
       G.target(out);
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
       P.use().set('head', head).set('ry', rot).set('tilt', cur.angle * Math.PI / 180).set('asp', G.W / G.H).set('ps', G.H / 360);
       gl.bindBuffer(gl.ARRAY_BUFFER, grid); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, hb); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 0, 0);
       gl.drawArrays(gl.POINTS, 0, NX * NZ); gl.disableVertexAttribArray(1); gl.disable(gl.BLEND);
-      if (cur.feedback) F.swap();
-      d += .01 + (cur.shake && A.beat ? 2 : 0);
+      if (!cur.clear) F.swap();
       mos = cur.mosaic && A.beat ? 6 : Math.max(0, mos - 1);
       G.target(null);
-      post.use().tex('s', 0, cur.feedback ? F.src.tex : tgt.tex).set('grain', cur.grain ? 1 : 0).set('cells', mos ? 60 : 0).set('t', t % 100)
-        .set('res', G.W, G.H).set('sh', cur.shake ? Math.sin(d) * .012 : 0, cur.shake ? Math.cos(d) * .012 : 0);
+      post.use().tex('s', 0, cur.clear ? tgt.tex : F.src.tex).set('grain', cur.grain ? 1 : 0).set('cells', mos ? 60 : 0).set('t', t % 100)
+        .set('res', G.W, G.H).set('sh', 0, 0);
       G.quad();
     } });
 })();
