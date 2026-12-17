@@ -25,3 +25,7 @@
     OCR-checked.
 14. **Stop only processes you started.** The other sshd (pid 13600 at the time) and Tailscale belong to another
     project.
+15. **Git: everything on main, no branches.** Commit after each completed step. At the end of every work session (and
+    at least once a day in a long one): write the devlog entry, `git push`, and confirm `git status` is clean and
+    `git diff origin/main` is empty before saying "done". `tools/sync.sh` does commit + push + check by hand anytime.
+    Why: one owner, one line of history, and GitHub always holds the latest work.

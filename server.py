@@ -215,7 +215,7 @@ def set_volume(n):
 
 CONFIG_FILE = os.path.join(HERE, "config.json")
 CONFIG = {"cap": 100, "night_cap": 100, "night_from": "22:00", "night_to": "07:00",
-          "app_volume": {}, "schedules": [], "apps": [], "next_episode": True, "power_guard": False, "idle_off_minutes": 90, "app_idle_hours": 4, "paused_off_minutes": 60,
+          "app_volume": {}, "schedules": [], "apps": [], "next_episode": True, "power_guard": False, "idle_off_minutes": 90, "app_idle_hours": 4, "paused_off_minutes": 60, "ambient_off_minutes": 120,
           "apps_complete": False, "idle_warn": True, "idle_warn_seconds": 180}
 try:
     with open(CONFIG_FILE) as f:
@@ -300,6 +300,7 @@ def update_config(new):
             rows.append({"time": clock(r["time"]), "action": r["action"], "days": r["days"]})
         out["schedules"] = rows
     for k, low, high, what in (("idle_off_minutes", 0, 600, "idle minutes"), ("paused_off_minutes", 0, 600, "paused minutes"),
+                               ("ambient_off_minutes", 0, 600, "ambient minutes"),
                                ("idle_warn_seconds", 10, 600, "warning seconds")):
         if k in new:
             if type(new[k]) is not int or not low <= new[k] <= high:
@@ -664,6 +665,9 @@ def idle_step(now):
     IDLE["paused"] = (now if IDLE["paused"] is None else IDLE["paused"]) if paused else None
     if paused:
         case, limit, start = "movie paused", CONFIG["paused_off_minutes"] * 60, max(IDLE["paused"], IDLE["since"])
+    elif not shown and ambient_running():
+        # an ambient scene is "nothing playing": it may run for its own limit, then the TV goes off as usual
+        case, limit, start = "ambient scene", CONFIG.get("ambient_off_minutes", 120) * 60, max(IDLE["since"], TVAPP["scene_since"] or 0)
     elif shown or not CONFIG["apps_complete"]:
         case = f"app on screen {shown}" if shown else "no known app on screen"
         limit, start = CONFIG["app_idle_hours"] * 3600, IDLE["since"]
@@ -2014,12 +2018,76 @@ def remember(parts):
 
 
 # ---------- Our own TV app (Phase 6 probe): it connects to ws://<phone>:8765/tvapp and says hello ----------
-TVAPP = {"clients": 0, "last": None, "log": collections.deque(maxlen=50)}
+TVAPP = {"clients": 0, "last": None, "log": collections.deque(maxlen=50), "socks": [], "stats": collections.deque(maxlen=500),
+         "scene": "", "scene_since": None, "bright": 1.0, "prev_app": None, "errors": collections.deque(maxlen=20)}
+TVAPP_LOCK = threading.Lock()
+AMBIENT_SCENES = ("fluid", "field")
+
+
+def ambient_running():
+    """A scene is showing: our app is connected, it says a scene is on, and it reported in the last 30 s."""
+    last = TVAPP["stats"][-1]["t"] if TVAPP["stats"] else 0
+    return bool(TVAPP["clients"] and TVAPP["scene"] and time.time() - last < 30)
+
+
+def tvapp_send(obj):
+    """Send one JSON command to every connected copy of our TV app. Returns how many got it."""
+    frame, sent = ws_frame(1, json.dumps(obj).encode()), 0
+    with TVAPP_LOCK:
+        socks = list(TVAPP["socks"])
+    for w, lock in socks:
+        try:
+            with lock:
+                w.write(frame); w.flush()
+            sent += 1
+        except OSError:
+            pass
+    return sent
+
+
+def tvapp_wait_hello(since, seconds=8):
+    for _ in range(int(seconds * 2)):
+        time.sleep(0.5)
+        if TVAPP["last"] and TVAPP["last"]["t"] >= since - 0.5 and TVAPP["clients"]:
+            return True
+    return False
+
+
+def ambient(scene, q="", bright=None):
+    """Show an ambient scene in our TV app (launched over REST if it is not in front), or leave with scene "off":
+    the scene stops and the app that was in front before comes back (an app switch). Only the TV app draws."""
+    if not tv_is_on():
+        return False, "TV is off"
+    if bright is not None:
+        TVAPP["bright"] = max(0.05, min(1.0, bright))
+    if scene == "off":
+        prev = TVAPP["prev_app"]
+        tvapp_send({"scene": None})
+        TVAPP.update(scene="", scene_since=None, prev_app=None)
+        if prev and prev in apps():
+            return (True, f"back to {apps()[prev][0]}") if open_and_wait(apps()[prev][1]) else (False, "the previous app did not open")
+        return True, "scene stopped (no previous app to go back to)"
+    front = front_app()
+    if not (TVAPP["clients"] and TVAPP["scene"]):          # not already showing a scene: our app has to come to the front
+        if front:
+            TVAPP["prev_app"] = front
+        since = time.time()
+        tv.app(BASE_APP)
+        if not tvapp_wait_hello(since):
+            return False, "the TV app did not start (Developer mode off or not installed?)"
+    n = tvapp_send({"scene": scene, "q": q, "bright": TVAPP["bright"]})
+    if not n:
+        return False, "the TV app is not connected"
+    TVAPP.update(scene=scene + (f"?{q}" if q else ""), scene_since=time.time())
+    IDLE["since"] = time.time()
+    return True, f"{scene} on the TV, unverified"
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 
 def tvapp_status():
-    return {"ok": True, "connected": TVAPP["clients"], "last": TVAPP["last"], "log": list(TVAPP["log"])[-10:]}
+    return {"ok": True, "connected": TVAPP["clients"], "last": TVAPP["last"], "log": list(TVAPP["log"])[-10:],
+            "scene": TVAPP["scene"], "bright": TVAPP["bright"], "running": ambient_running(),
+            "stats": list(TVAPP["stats"])[-int(TVAPP.get("_want", 12)):], "errors": list(TVAPP["errors"])}
 
 
 def ws_read_frame(rfile):
@@ -2042,7 +2110,12 @@ def ws_read_frame(rfile):
 
 
 def ws_frame(opcode, payload=b""):
-    return bytes([0x80 | opcode, len(payload)]) + payload      # payloads here are under 126 bytes
+    n = len(payload)
+    if n < 126:
+        return bytes([0x80 | opcode, n]) + payload
+    if n < 65536:
+        return bytes([0x80 | opcode, 126]) + struct.pack(">H", n) + payload
+    return bytes([0x80 | opcode, 127]) + struct.pack(">Q", n) + payload
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -2150,6 +2223,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/config":
             self._json(200, {"ok": True, **CONFIG, "cap_now": cap_now()})
         elif path == "/tvapp/status":
+            m = re.search(r"stats=(\d+)", self.path)
+            TVAPP["_want"] = min(500, int(m.group(1))) if m else 12
             self._json(200, tvapp_status())
         elif path == "/tvapp":
             self.tvapp_socket()
@@ -2172,15 +2247,30 @@ class Handler(BaseHTTPRequestHandler):
         self.connection.settimeout(120)
         TVAPP["clients"] += 1
         peer = self.client_address[0]
+        me = (self.wfile, threading.Lock())
+        with TVAPP_LOCK:
+            TVAPP["socks"].append(me)
         try:
             while True:
                 opcode, data = ws_read_frame(self.rfile)
                 if opcode is None or opcode == 8:
                     break
                 if opcode == 9:
-                    self.wfile.write(ws_frame(10, data[:100]))
+                    with me[1]:
+                        self.wfile.write(ws_frame(10, data[:100]))
+                elif opcode == 1 and data.startswith(b"stat:"):
+                    try:
+                        st = json.loads(data[5:].decode())
+                        st["t"] = round(time.time(), 1)
+                        TVAPP["stats"].append(st)
+                    except ValueError:
+                        pass
                 elif opcode == 1:
-                    text = data.decode("utf-8", "replace")[:200]
+                    text = data.decode("utf-8", "replace")[:300]
+                    if text.startswith("err:"):
+                        TVAPP["errors"].append({"t": round(time.time(), 1), "text": text})
+                    if text.startswith("scene:"):
+                        TVAPP["scene"] = text[6:]
                     TVAPP["last"] = {"t": round(time.time(), 1), "from": peer, "text": text}
                     TVAPP["log"].append(TVAPP["last"])
                     note("tvapp", text=text)
@@ -2188,6 +2278,9 @@ class Handler(BaseHTTPRequestHandler):
             pass
         finally:
             TVAPP["clients"] -= 1
+            with TVAPP_LOCK:
+                if me in TVAPP["socks"]:
+                    TVAPP["socks"].remove(me)
 
     def do_POST(self):
         if self.refused():
@@ -2239,6 +2332,21 @@ class Handler(BaseHTTPRequestHandler):
                     ok, msg = exclusive(run_preset, parts[1], background="bg=1" in query)
             elif len(parts) == 2 and parts[0] == "picture" and parts[1] in PICTURE:
                 ok, msg = exclusive(set_picture, parts[1], background="bg=1" in query)
+            elif len(parts) == 2 and parts[0] == "ambient" and (parts[1] in AMBIENT_SCENES or parts[1] == "off"):
+                try:
+                    body = json.loads(raw.decode() or "{}") if size else {}
+                    q = str(body.get("q", ""))
+                    bright = body.get("bright")
+                    if not re.fullmatch(r"[A-Za-z0-9=&._-]{0,200}", q) or (bright is not None and not 0 <= float(bright) <= 100):
+                        raise ValueError
+                except (ValueError, TypeError, AttributeError):
+                    return self._json(400, {"ok": False, "msg": "bad scene settings"})
+                ok, msg = exclusive(ambient, parts[1], q, None if bright is None else float(bright) / 100)
+            elif parts == ["ambient", "bright"] or (len(parts) == 3 and parts[:2] == ["ambient", "bright"] and parts[2].isdigit()):
+                level = int(parts[2]) if len(parts) == 3 else 100
+                TVAPP["bright"] = max(0.05, min(1.0, level / 100))
+                n = tvapp_send({"bright": TVAPP["bright"]})
+                ok, msg = (True, f"brightness {level}%") if n else (False, "no scene showing")
             elif len(parts) == 2 and parts[0] == "sound" and parts[1] in SOUND:
                 ok, msg = exclusive(set_sound, parts[1], background="bg=1" in query)
             elif parts in (["media", "hello"], ["movie", "play"]):

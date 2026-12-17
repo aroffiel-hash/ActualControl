@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<!-- Ambient scene "Field": the particle renderer of anvaka/fieldplay (MIT, vendor/fieldplay/lib), without its Vue UI,
+     pan/zoom or editor. Settings from the URL: n=particle count, field=default|calm|turbulent, fade=0..1 -->
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden;cursor:none}
+canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}</style></head>
+<body><canvas></canvas>
+<script src="common.js"></script>
+<script src="esm-lite.js"></script>
+<script>
+
+window.SCENE_NAME = 'field';
+(function () {
+const FIELDS = {
+  // fieldplay's own default field
+  default: 'v.x = 0.1 * p.y;\n  v.y = -0.2 * p.y;',
+  // calm: a slow drift around two soft centres
+  calm: 'v.x = -0.35 * p.y + 0.15 * sin(p.x * 0.7);\n  v.y = 0.35 * p.x * cos(p.y * 0.3);',
+  // turbulent: curl-ish noise that keeps changing with time
+  turbulent: 'vec2 o = vec2(frame * 0.003, frame * 0.002);\n  v.x = snoise(p * 0.6 + o) * 2.0;\n  v.y = snoise(p * 0.6 + vec2(17.0, 5.0) - o) * 2.0;'
+};
+try {
+  const L = function (f) { return sceneRequire('vendor/fieldplay/lib/' + f).default; };
+  const util = L('gl-utils.js'), createScreenProgram = L('programs/screenProgram.js'),
+        createDrawParticlesProgram = L('programs/drawParticlesProgram.js'), createInputsModel = L('createInputsModel.js'),
+        wrapVectorField = L('wrapVectorField.js'), ColorModes = L('programs/colorModes.js');
+  const q = sceneParams();
+  const canvas = document.querySelector('canvas');
+  canvas.width = window.innerWidth; canvas.height = window.innerHeight;
+  const gl = canvas.getContext('webgl', { antialias: false }) || canvas.getContext('experimental-webgl');
+  if (!gl) throw new Error('no WebGL');
+  gl.disable(gl.DEPTH_TEST); gl.disable(gl.STENCIL_TEST);
+  const w = Math.PI * Math.E * 0.5, h = w * canvas.height / canvas.width;
+  const ctx = {
+    gl, bbox: { minX: -w, maxX: w, minY: h, maxY: -h },
+    canvasRect: { width: canvas.width, height: canvas.height, top: 0, left: 0 },
+    inputs: null, framebuffer: gl.createFramebuffer(),
+    quadBuffer: util.createBuffer(gl, new Float32Array([0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1])),
+    colorMode: ColorModes.UNIFORM, colorFunction: '', screenTextureUnit: 3,
+    integrationTimeStep: 0.01, dropProbability: 0.009, frame: 0,
+    cursor: { clickX: 0, clickY: 0, hoverX: 0, hoverY: 0 },
+    particleStateResolution: 0, fadeOpacity: parseFloat(q.fade) || 0.998, audioTexture: null
+  };
+  createInputsModel(ctx);
+  const screen = createScreenProgram(ctx);
+  const draw = createDrawParticlesProgram(ctx);
+  const n = parseInt(q.n, 10) || 10000;
+  ctx.particleStateResolution = Math.ceil(Math.sqrt(n));
+  draw.updateParticlesCount();
+  const name = FIELDS[q.field] ? q.field : 'default';
+  draw.updateCode(wrapVectorField(FIELDS[name]));
+  screen.boundingBoxUpdated = true;
+  window.SCENE_OPTS = { n: ctx.particleStateResolution * ctx.particleStateResolution, field: name };
+  (function frame() {
+    screen.fadeOutLastFrame(); draw.drawParticles(); screen.renderCurrentScreen(); draw.updateParticlesPositions();
+    requestAnimationFrame(frame);
+  })();
+} catch (e) { sceneError(e && e.message ? e.message : e); }
+})();
+</script>
+</body></html>

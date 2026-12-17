@@ -53,9 +53,34 @@
   var ws, st = document.getElementById('st');
   function connect() {
     try { ws = new WebSocket(WS_URL); } catch (e) { return setTimeout(connect, 5000); }
-    ws.onopen = function () { ws.send('hello'); ws.send('app:' + APP_ID); st.textContent = ''; };
+    ws.onopen = function () { ws.send('hello'); ws.send('app:' + APP_ID); if (current) ws.send('scene:' + current); st.textContent = ''; };
+    ws.onmessage = function (e) { try { command(JSON.parse(e.data)); } catch (x) { send('err:bad command ' + String(x).slice(0, 80)); } };
     ws.onclose = function () { setTimeout(connect, 5000); };
     ws.onerror = function () { try { ws.close(); } catch (e) {} };
   }
   connect();
+  setInterval(function () { send('alive'); }, 30000);     // keeps the phone's socket from timing out between scenes
+
+  function send(text) { try { if (ws && ws.readyState === 1) ws.send(text); } catch (e) {} }
+
+  // Ambient scenes (Phase 6b): the phone sends {"scene": "fluid"|"field"|null, "q": "sim=128&...", "bright": 0..1}.
+  // A scene is a page in scenes/ shown in a full-screen frame over the clock; keys stay with this page (the frame
+  // never takes focus). Brightness is a CSS filter on the frame. Each scene reports fps every 5 s; it goes to the phone.
+  var frame = document.getElementById('scene'), current = '';
+  function command(c) {
+    if (c.bright !== undefined) frame.style.filter = 'brightness(' + Math.max(0.05, Math.min(1, +c.bright)) + ')';
+    if (c.scene === undefined) return send('ok:bright ' + c.bright);
+    if (!c.scene) { frame.src = 'about:blank'; frame.style.display = 'none'; current = ''; return send('scene:'); }
+    if (!/^[a-z]+$/.test(c.scene)) return send('err:bad scene');
+    current = c.scene + (c.q ? '?' + c.q : '');
+    frame.src = 'scenes/' + c.scene + '.html' + (c.q ? '?' + c.q : '');
+    frame.style.display = 'block';
+    document.body.focus();
+    send('scene:' + current);
+  }
+  window.addEventListener('message', function (e) {
+    var d = e.data || {};
+    if (d.kind === 'scene-stat') send('stat:' + JSON.stringify(d));
+    else if (d.kind === 'scene-error') send('err:' + d.msg);
+  });
 })();

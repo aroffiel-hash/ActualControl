@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<!-- Ambient scene "Fluid": PavelDoGreat/WebGL-Fluid-Simulation (MIT, vendor/fluid), unmodified, running on its own:
+     random splats every few seconds, no pointer. Settings come from the URL:
+     sim=SIM_RESOLUTION dye=DYE_RESOLUTION bloom=0|1 sunrays=0|1 every=seconds between splats -->
+<html><head><meta charset="utf-8"><base href="vendor/fluid/">
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden;cursor:none}
+canvas{width:100%;height:100%;display:block}.promo{display:none}</style></head>
+<body><canvas></canvas>
+<!-- the upstream page has a promo box and Google Analytics; script.js looks them up, so give it inert ones -->
+<div class="promo"><span class="promo-close"></span><a id="apple_link"></a><a id="google_link"></a></div>
+<script src="../../common.js"></script>
+<script>
+  window.SCENE_NAME = 'fluid';
+  window.ga = function () {};
+  // dat.GUI stand-in: the script builds a settings panel; on a TV nobody can click it, so every call is a no-op
+  (function () {
+    function C() { var li = document.createElement('li'); this.domElement = document.createElement('div'); li.appendChild(this.domElement); this.__li = li; }
+    var p = C.prototype;
+    ['name', 'onFinishChange', 'onChange', 'listen', 'step', 'min', 'max'].forEach(function (k) { p[k] = function () { return this; }; });
+    function G() { this.domElement = document.createElement('div'); }
+    G.prototype = { add: function () { return new C(); }, addColor: function () { return new C(); },
+      addFolder: function () { return new G(); }, open: function () {}, close: function () {} };
+    window.dat = { GUI: G };
+  })();
+</script>
+<script src="script.js"></script>
+<script>
+  (function () {
+    var q = sceneParams(), num = function (k, d) { var v = parseFloat(q[k]); return isFinite(v) ? v : d; };
+    config.SIM_RESOLUTION = num('sim', 128);
+    config.DYE_RESOLUTION = num('dye', 1024);
+    config.BLOOM = q.bloom === '1' && ext.supportLinearFiltering;
+    config.SUNRAYS = q.sunrays === '1' && ext.supportLinearFiltering;
+    updateKeywords(); initFramebuffers();
+    window.SCENE_OPTS = { sim: config.SIM_RESOLUTION, dye: config.DYE_RESOLUTION, bloom: config.BLOOM, sunrays: config.SUNRAYS,
+                          linear: !!ext.supportLinearFiltering, webgl2: !!gl.texStorage2D };
+    var every = num('every', 4) * 1000;
+    setInterval(function () { splatStack.push(1 + Math.floor(Math.random() * 3)); }, every);
+  })();
+</script>
+</body></html>

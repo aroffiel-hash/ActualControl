@@ -43,6 +43,8 @@ Everything stays on the LAN: TV 192.168.1.84, phone 192.168.1.81, Mac 192.168.1.
     `PhoneTvRemote`).
 11. One persistent TV socket. 12. Never move a threshold to turn an unreadable frame into a pass.
 13. No photos with account names in the repo. 14. Stop only processes you started.
+15. Git: everything on main, no branches; commit after each completed step; end every session (and at least daily)
+    with the devlog entry, `git push`, `git status` clean and `git diff origin/main` empty. Owner: `tools/sync.sh`.
 Full list: docs/decisions.md.
 
 ## 4. TV capabilities (evidence in docs/reports and docs/photos)
@@ -135,5 +137,5 @@ Change no TV setting and accept/sign in/buy nothing without the owner's explicit
 Deploy only with tools/deploy.sh; reuse the saved token, never re-pair; stop only processes you started.
 Report results as "sent, unverified" when nothing confirmed them.
 For a status report, write ~/Downloads/tv_round_<n>.txt: STATE AS LEFT, RESULTS BY STEP, BLOCKED, QUESTIONS.
-End every work session with a docs/devlog/<date>.md entry (docs/devlog/TEMPLATE.md).
+Git: main only. End every session with a docs/devlog entry, git push, clean status, empty diff vs origin/main.
 ```
