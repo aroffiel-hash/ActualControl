@@ -54,3 +54,33 @@ NOTES
    - The server is reached over plain http on the internet (tonma.duckdns.org:42069), so the TV app's login and the
      stream travel unencrypted. Worth putting https in front of it (a reverse proxy) when convenient.
    - Volume was 28 and unmuted midway through; not done by me. Mute is back on; I left the volume where it was.
+
+6. AFTER THE OWNER SIGNED IN (same day, 15:50-16:00; TV muted throughout, volume 28 as found)
+   Method: playback started with the Jellyfin API (POST /Sessions/<TV session>/Playing, PlayNow) from the phone,
+   where the login is; position and pause state read from GET /Sessions every few seconds (tools/jf_session.py).
+   The TV session reports itself as Client "Jellyfin for Tizen", Device "Samsung Smart TV", remote control yes.
+
+   Library: photo docs/photos/jellyfin/r9_library.jpg (Inicio: Mis medios, Continuar viendo).
+   Playing: The Secret World of Alex Mack S1:E2 "Hoop War", position advancing (37.5 -> 44.6 s in 7 s);
+     photo r9_playing.jpg.
+   "Now on": the remote page's status line read "TV on · Jellyfin" and the Jellyfin tile had the green ring and
+     "open" badge while it was in front (r9_page_tv_on_jellyfin.png).
+
+   Switch to Stars and back (remote's Screen section):
+     15:54:53  playing at 81.6 s
+     15:55:20  Stars on the TV; the Jellyfin session shows nothing playing
+     15:55:51  "back to Jellyfin"; nothing playing at 3, 15 and 30 s after
+     Photo after returning: Jellyfin's home screen with focus on the first tile (r9_after_stars_switch.jpg).
+     Server's saved resume point: 87.6 s.
+   VERDICT: the app RESTARTS. Playback stops when our app takes the screen; coming back opens Jellyfin at home.
+     Nothing is lost: Jellyfin saved the position and the episode sits in "Continuar viendo".
+
+   Sound preset (Reset modes: sound and picture to Estandar, no volume change; run with the owner's OK):
+     playing at 24.7 s -> preset ran 67 s: "sound standard", "picture standard", "sound sent, unverified"
+     -> remote shows Jellyfin in front, mute still on; photo shows Jellyfin's home (r9_after_reset_preset.jpg).
+   VERDICT: the routine returns to Jellyfin as it should, but, as with the scene, playback is stopped and the app
+     comes back at its home screen.
+
+   Possible fix (not built): before a scene or menu routine, read the TV session's item and position from the
+   Jellyfin API; after relaunching Jellyfin, send PlayNow with StartPositionTicks. Playback would continue a few
+   seconds earlier than it stopped. Needs the login on the phone, which is there.

@@ -37,5 +37,7 @@ The app id stays the same, so the tile, idle-off and switch rules need nothing.
   counts as the app in front ("launched by us") until another known app is seen, our TV app says hello, or the TV
   goes off. Idle-off then treats it as an app on screen (4 h rule); leaving a scene and the menu routines bring it
   back by launching it. Nothing confirms that it really came back: unverified by nature.
+- Switching away stops playback: Jellyfin restarts at its home screen when it comes back (round 9, after sign-in).
+  The server keeps the resume point, so "Continuar viendo" picks it up.
 - Jellyfin opened with the TV's own remote or Smart Hub is not seen at all (no tile launch): idle-off sees "no known
   app on screen", which with apps_complete off is the same 4 h rule.
