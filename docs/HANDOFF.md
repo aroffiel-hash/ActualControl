@@ -117,6 +117,8 @@ Full list: docs/decisions.md.
    presets complete), then why several fast presets draw a white or flat screen. Rebuild: avs-file-decoder (Node)
    -> tools/avs_build.py --allow Movement,Blur,FastBrightness,Bump,Water -> probe on the panel. PATCHES.md lists changes.
 6b. Recalibrate tools/eyes.py if the phone stays where it moved during round 8 (the fixed crop gives black frames).
+    The values that worked for that position: SCREEN = (500, 150, 1100, 1300); FRAME = "perspective=x0=130:y0=377:
+    x1=1238:y1=413:x2=68:y2=1008:x3=1255:y3=1027:sense=source,scale=1140:660"; WARP = "null".
 6c. Fix the frame meter for scenes with a frame cap (it reported 243 fps for trails at fps=30).
 7. TV as a display (Mac screen to TV).
 8. Whisper subtitles for films without them.

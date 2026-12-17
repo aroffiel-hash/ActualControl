@@ -1,0 +1,18 @@
+Reference images for tuning the Milkdrop-style and Alchemy-style visualizers (personal reference use only, not
+redistributed). The images themselves are not committed; a downscaled side-by-side sheet is, in the private repo
+(docs/photos/music/r8_reference_pairs.jpg). Fetched 2026-12-17.
+
+MilkDrop (Winamp) - Wikimedia Commons, BSD-licensed screenshots
+  ref_milkdrop_1_glowstick.jpg       https://commons.wikimedia.org/wiki/File:Milkdrop_Screenshot_Glowstick-Code.jpg
+  ref_milkdrop_2_mandala_chasers.jpg https://commons.wikimedia.org/wiki/File:Milkdrop_Screenshot_Mandala_Chasers.jpg
+  ref_milkdrop_3_spikeball.jpg       https://commons.wikimedia.org/wiki/File:Milkdrop_Spikeball.jpg   (blue/red liquid warp)
+
+Alchemy (Windows Media Player) - frames from YouTube recordings
+  ref_alchemy_1_radial_scope_line.jpg  frame at 60.5 s of https://www.youtube.com/watch?v=TezEkmheZks
+                                       ("1080p 60fps Windows Media Player Alchemy Random")  (radial zoom + white/yellow scope line)
+  ref_alchemy_2_pink_star.jpg          thumbnail of https://www.youtube.com/watch?v=drn6NqtQmGQ
+                                       ("Windows Media Player 12 visualizers ... (Alchemy - Random)")
+  ref_alchemy_3_flower_wave.jpg        thumbnail of https://www.youtube.com/watch?v=kabfY0EeEeI ("Alchemy random view (HD)")
+
+Searched but not used: Wikipedia's Windows Media Player screenshots (library view and Bars, not Alchemy),
+getmusicbee.com and sites.google.com/view/wmpgoodies (images load only through scripts).
