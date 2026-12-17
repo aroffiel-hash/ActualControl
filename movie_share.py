@@ -241,19 +241,19 @@ def keep(job, folder, out, live):
     prune(out)
 
 
-def progress(playlist, path):
+def percent(path):
+    """How much of the conversion is done, or None."""
     try:
-        with open(playlist) as f:
+        with open(os.path.join(CACHE, "h-" + vid(path), "index.m3u8")) as f:
             done = sum(float(line[8:].split(",")[0]) for line in f if line.startswith("#EXTINF:"))
-        return f", {min(99, int(100 * done / length(path)))}% done"
+        return min(99, int(100 * done / length(path)))
     except (OSError, ZeroDivisionError, ValueError):
-        return ""
+        return None
 
 
-def playable(path, wait=45, stream=True):
+def playable(path, wait=45):
     """(file to stream, None) when nothing needs converting or it is already done; (None, message) otherwise.
-    While an H.264/HEVC result is being made the "file" is its growing HLS playlist, unless stream is False
-    (subtitles only show on the finished copy)."""
+    While an H.264/HEVC result is being made the "file" is its growing HLS playlist (it shows no subtitles)."""
     how = plan(path)
     if not how:
         return path, None
@@ -280,7 +280,7 @@ def playable(path, wait=45, stream=True):
     while True:
         if os.path.exists(out):
             return out, None
-        if stream and live and os.path.exists(playlist):
+        if live and os.path.exists(playlist):
             with open(playlist) as f:
                 text = f.read()
             if text.count("#EXTINF") >= 3 or "#EXT-X-ENDLIST" in text:
@@ -288,9 +288,7 @@ def playable(path, wait=45, stream=True):
         if job.poll() not in (None, 0):
             return None, "the conversion failed"
         if time.time() > end:
-            if stream:
-                return None, "converting for this TV, try again in a few minutes"
-            return None, f"converting{progress(playlist, path)}: subtitles need the finished copy (or choose subtitles Off to watch now)"
+            return None, "converting for this TV, try again in a few minutes"
         time.sleep(1)
 
 
@@ -357,24 +355,30 @@ class H(BaseHTTPRequestHandler):
                          "subs": [{"id": s[0], "label": s[1]} for s in subtitles(p)], "incomplete": known_incomplete(p),
                          **(episode(p) or {})} for i, p in items]})
                 path = all_.get(q.get("id"))
+                if url.path == "/api/ready" and path:
+                    return self.reply(200, {"ok": True, "ready": os.path.exists(os.path.join(CACHE, vid(path) + "-tv.mkv")),
+                                            "pct": percent(path)})
                 if url.path == "/api/prepare" and path:
                     blank = incomplete(path)
                     if blank:
                         return self.reply(200, {"ok": False, "msg": f"this file is incomplete ({blank}% of it is blank)"})
                     subs, want = subtitles(path), q.get("sub", "auto")
                     sub = auto_sub(subs) if want == "auto" else next((s for s in subs if s[0] == want), None)
-                    stream, waiting = playable(path, wait=3 if sub else 45, stream=not sub)
+                    stream, waiting = playable(path)
                     if waiting:
                         return self.reply(200, {"ok": False, "msg": waiting})
                     ext = os.path.splitext(stream)[1].lower()
                     partial = ext == ".m3u8"
                     JOINED.pop(stream, None)
+                    pending = sub[0] if partial and sub else None     # subtitles come once the finished copy is ready
+                    if partial:
+                        sub = None
                     srt = os.path.basename(make_srt(path, sub)) if sub else None
                     return self.reply(200, {"ok": True, "name": os.path.splitext(os.path.basename(path))[0][-90:],
                                             "path": f"/h/{vid(path)}/index.m3u8" if partial else f"/m/{vid(path)}{ext}",
                                             "mime": "application/vnd.apple.mpegurl" if partial else VIDEO_EXT[ext],
                                             "partial": partial, "duration": length(path) if partial else None,
-                                            "next": following(path, all_), "sub": sub[0] if sub else "off", "sub_path": f"/s/{srt}" if srt else None})
+                                            "next": following(path, all_), "sub": sub[0] if sub else "off", "sub_pending": pending, "sub_path": f"/s/{srt}" if srt else None})
             elif who in (TV_IP, "127.0.0.1"):
                 cast = cast_resolve.file_for(url.path)
                 if cast:

@@ -150,7 +150,7 @@ def media(info):
 def started(vid, info):
     """Note what is on now, and what comes after it."""
     CUR.update(id=vid, name=info["name"], sub=info["sub"], next=info.get("next"), queued=None, cancelled=False, left=None,
-               partial=bool(info.get("partial")), length=info.get("duration"))
+               partial=bool(info.get("partial")), length=info.get("duration"), sub_pending=info.get("sub_pending"))
     RECENT[vid] = int(time.time())
     with open(RECENT_FILE, "w") as f:
         json.dump(RECENT, f)
@@ -193,7 +193,8 @@ def play(vid, sub="auto", start=None):
                             if not info.get("partial"):
                                 raise
                             return True, "playing from the start: it cannot jump while the film is being converted"
-                    return True, f"playing from {clock(start)}" if start > 10 else "playing"
+                    note = " without subtitles until the film is converted" if info.get("sub_pending") else ""
+                    return True, (f"playing from {clock(start)}" if start > 10 else "playing") + note
             return False, "the TV did not start the video"
         finally:
             CUR["busy"] = False
@@ -232,7 +233,7 @@ def cast(link):
                     if attempt == 3:
                         raise
                     time.sleep(3)
-            CUR.update(id="cast", name=info["name"], sub="off", next=None, queued=None, cancelled=False, left=None, partial=False,
+            CUR.update(id="cast", name=info["name"], sub="off", next=None, queued=None, cancelled=False, left=None, partial=False, sub_pending=None,
                        length=info.get("duration"), at=0)
             for _ in range(20):
                 time.sleep(1)
@@ -268,7 +269,7 @@ def control(action, arg=None):
         info = prepare(CUR["id"])
         if not info or info.get("partial"):
             return False, "cannot jump yet: the film is still being converted"
-        return play(CUR["id"], CUR["sub"], start=max(0, target))
+        return play(CUR["id"], CUR.get("sub_pending") or CUR["sub"], start=max(0, target))
     elif action == "seek":
         seek(int(arg))
     elif action == "skip":
@@ -280,6 +281,23 @@ def control(action, arg=None):
     return True, "ok"
 
 
+READY = {"id": None, "at": 0, "ready": False, "pct": None}
+
+
+def conversion():
+    """(finished copy ready, percent done) for a film that is playing without its subtitles; looked at every 10 s."""
+    if READY["id"] != CUR["id"]:
+        READY.update(id=CUR["id"], at=0, ready=False, pct=None)
+    if not READY["ready"] and time.time() - READY["at"] > 10:
+        READY["at"] = time.time()
+        try:
+            got = mac("/api/ready?" + urllib.parse.urlencode({"id": CUR["id"]}), timeout=5)
+            READY.update(ready=bool(got.get("ready")), pct=got.get("pct"))
+        except Exception:
+            pass
+    return READY["ready"], READY["pct"]
+
+
 def status():
     if not CUR["id"]:
         return {"ok": True, "playing": False, "busy": CUR["busy"]}
@@ -288,7 +306,15 @@ def status():
     if OPT["next"] and CUR["next"] and not CUR["cancelled"] and dur and dur - pos <= 15:
         upcoming = {"label": CUR["next"]["label"], "in": max(0, dur - pos)}
     return {"ok": True, "playing": True, "next": upcoming, "busy": CUR["busy"], "id": CUR["id"], "name": CUR["name"],
-            "sub": CUR["sub"], "state": state, "pos": pos, "dur": dur, "cast": CUR["id"] == "cast"}
+            "sub": CUR["sub"], "state": state, "pos": pos, "dur": dur, "cast": CUR["id"] == "cast", **pending_subs()}
+
+
+def pending_subs():
+    """For a film playing without subtitles that are on their way: whether the finished copy is ready."""
+    if not CUR.get("sub_pending") or CUR["id"] == "cast":
+        return {"sub_pending": False}
+    ready, pct = conversion()
+    return {"sub_pending": True, "sub_ready": CUR["sub_pending"] if ready else None, "convert_pct": pct}
 
 
 def listing():

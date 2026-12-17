@@ -18,6 +18,7 @@ import re
 import select
 import socket
 import ssl
+import sys
 import threading
 import time
 import urllib.error
@@ -1411,6 +1412,7 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
   <div class=title id=mvtitle style="margin-top:8px"></div>
   <div class=sub id=mvinfo></div></div>
   <div class=line><select id=mvs aria-label=Subtitles></select></div>
+  <div class=line id=mvsubline hidden><span id=mvsubtext></span><button id=mvsubgo hidden>Subtitles ready</button></div>
   <div class="row c2" id=mvstart><button id=mvplay class=blue>&#9654; Play</button><button id=mvzero>From start</button></div>
  </div>
  <div class=sub id=mvmsg></div>
@@ -1725,7 +1727,7 @@ async function mvLoad(){
 }
 async function mvPoll(){
   try{const j=await (await fetch('/movie/status')).json();mvSt=j;playing=!!j.playing;
-    $('mvnow').hidden=!playing;$('mvcont').hidden=playing||$('mvpick').hidden;$('mvnext').hidden=!(playing&&j.next);$('mvhead').hidden=$('mvstart').hidden=playing;$('movrow').hidden=!playing;$('navrow').hidden=playing;$('keys').classList.toggle('one',!playing);
+    $('mvnow').hidden=!playing;$('mvcont').hidden=playing||$('mvpick').hidden;$('mvnext').hidden=!(playing&&j.next);$('mvsubline').hidden=!(playing&&j.sub_pending);$('mvsubgo').hidden=!j.sub_ready;$('mvsubtext').textContent=j.sub_ready?'':'Subtitles after conversion'+(j.convert_pct?' ('+j.convert_pct+'%)':'');$('mvhead').hidden=$('mvstart').hidden=playing;$('movrow').hidden=!playing;$('navrow').hidden=playing;$('keys').classList.toggle('one',!playing);
     if(!playing){$('mvs').parentNode.hidden=false;return}
     if(j.next)$('mvnexttext').textContent='Next: '+j.next.label+' in '+j.next.in+' s';
     const left=Math.max(0,j.dur-j.pos),end=new Date(Date.now()+left*1000);
@@ -1740,6 +1742,7 @@ async function mvPoll(){
 const mvGo=restart=>{const id=$('mvf').value;if(!id)return;say('starting…',false,8000);
   post('/movie/play',JSON.stringify({id,sub:$('mvs').value,restart})).then(mvPoll)};
 $('mvplay').onclick=()=>mvGo(false);$('mvzero').onclick=()=>mvGo(true);
+$('mvsubgo').onclick=()=>{say('adding subtitles…',false,8000);post('/movie/sub/'+mvSt.sub_ready).then(mvPoll)};
 $('mvf').onchange=mvSubs;$('mvnextno').onclick=()=>post('/movie/nextcancel').then(mvPoll);
 $('mvs').onchange=()=>{const v=$('mvs').value;
   if(mvSt.playing&&mvSt.id===$('mvf').value&&v!=='auto'){say('changing subtitles…',false,8000);post('/movie/sub/'+v).then(mvPoll)}};
@@ -2186,6 +2189,14 @@ def file_hash(name):
 VERSION = {"server": file_hash("server.py"), "movie_ctl": file_hash("movie_ctl.py"), "started": time.time(), "pid": os.getpid()}
 
 
+class QuietServer(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        # a browser that closes the page mid-answer is not an error worth a traceback
+        if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
+
+
 if __name__ == "__main__":
     print(f"Remote on http://{BIND}:{PORT}  (TV {TV_IP})", flush=True)
     threading.Thread(target=monitor, daemon=True).start()
@@ -2195,4 +2206,4 @@ if __name__ == "__main__":
     threading.Thread(target=idle_watch, daemon=True).start()
     threading.Thread(target=scheduler, daemon=True).start()
     threading.Thread(target=movie_ctl.tracker, daemon=True).start()
-    ThreadingHTTPServer((BIND, PORT), Handler).serve_forever()
+    QuietServer((BIND, PORT), Handler).serve_forever()
