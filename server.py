@@ -222,6 +222,11 @@ try:
         CONFIG.update(json.load(f))
 except (OSError, ValueError):
     pass
+try:
+    with open(os.path.join(HERE, "apps.default.json")) as f:
+        DEFAULT_APPS = json.load(f)
+except (OSError, ValueError):
+    DEFAULT_APPS = []
 if not CONFIG["apps"]:      # first start: the app grid lives in config.json from here on
     try:
         with open(os.path.join(HERE, "apps.default.json")) as f:
@@ -236,6 +241,17 @@ movie_ctl.OPT["next"] = CONFIG["next_episode"]
 def apps():
     """key -> (label, app id), in the order the page shows them."""
     return {a["key"]: (a["label"], a["id"]) for a in CONFIG["apps"]}
+
+
+def app_color(key):
+    """The brand dot of an app tile: config.json next to the id, else the shipped default."""
+    for a in CONFIG["apps"] + DEFAULT_APPS:
+        if a.get("key") == key and re.fullmatch(r"#[0-9a-fA-F]{6}", str(a.get("color", ""))):
+            return a["color"]
+    return "#9aa4b8"
+
+
+ICONS = {"power": "<path d=\"M12 3v8\"/><path d=\"M6.4 6.6a8 8 0 1 0 11.2 0\"/>", "minus": "<path d=\"M5 12h14\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "volume-off": "<path d=\"M11 5 6 9H3v6h3l5 4V5z\"/><path d=\"m16 9 5 6M21 9l-5 6\"/>", "movie": "<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"M7 5v14M17 5v14M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4\"/>", "moon": "<path d=\"M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z\"/>", "ball": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"m12 8 3.5 2.5-1.3 4.1H9.8L8.5 10.5z\"/><path d=\"M12 3v5M15.5 10.5 20 9M14.2 14.6l2.6 3.7M9.8 14.6l-2.6 3.7M8.5 10.5 4 9\"/>", "bed": "<path d=\"M3 18V7M3 14h18v4M21 14v-2a3 3 0 0 0-3-3h-7v5\"/><circle cx=\"7\" cy=\"11\" r=\"1.6\"/>", "refresh": "<path d=\"M20 11a8 8 0 0 0-14.5-4.5L4 8\"/><path d=\"M4 4v4h4\"/><path d=\"M4 13a8 8 0 0 0 14.5 4.5L20 16\"/><path d=\"M20 20v-4h-4\"/>", "spinner": "<path d=\"M12 3a9 9 0 1 0 9 9\"/>"}
 
 
 POOL = concurrent.futures.ThreadPoolExecutor(6)
@@ -1305,10 +1321,22 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
 .top{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .top>div:first-child{min-width:0;flex:1}
 .top button{padding:10px 16px;flex:none}
-#offbox .big1{width:100%;padding:22px 0;font-size:22px;margin-top:12px}
-#offbox .small1{width:100%;margin-top:8px}
-.hero{display:flex;align-items:baseline;justify-content:center;gap:10px;margin-top:6px}
-#volnum{font-size:56px;line-height:1;font-weight:700;letter-spacing:-1px;touch-action:none;cursor:ns-resize;padding:0 12px}
+.hero{display:flex;flex-direction:column;align-items:center;gap:2px}
+#volnum{font-size:54px;line-height:1;font-weight:700;letter-spacing:-1px;touch-action:none;cursor:ns-resize;padding:0 12px}
+svg.ic{width:16px;height:16px;vertical-align:-3px;margin-right:4px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ib{width:46px;height:46px;border-radius:50%;padding:0;display:inline-flex;align-items:center;justify-content:center;flex:none;gap:8px}
+.ib svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ib.pw{background:var(--redbg);color:var(--red)}
+.ib.pw.go{background:var(--blue);color:#fff;width:auto;padding:0 18px;border-radius:23px;font-weight:600}
+.ib.pw:disabled{opacity:.7}
+.pw .t,.pw .sp{display:none}.pw.go .t{display:inline}.pw.wk .sp{display:block;animation:spin 1s linear infinite}.pw.wk .pi{display:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.vrow{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px}
+.srow{display:flex;align-items:center;gap:12px;margin-top:6px}.srow input{flex:1;min-width:0}
+.ib.mt.on{background:var(--blue);color:#fff}
+.mvline{display:flex;align-items:center;gap:10px}.mvtxt{flex:1;min-width:0;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mvline button{padding:11px 18px;flex:none}
+.link{display:block;margin:8px auto 0;padding:6px 10px;background:none;color:var(--dim);font-size:13px}
 .hero small{color:var(--dim);font-size:13px}
 .num,#volnum,#mvtime,#sl,#ad{font-variant-numeric:tabular-nums}
 .sw{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;background:var(--card2);border-radius:14px;margin-top:10px}
@@ -1317,12 +1345,10 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
 .sw input:checked{background:var(--blue)}.sw input:checked:after{left:25px}
 .sec{font-size:13px;color:#b4bdcf;letter-spacing:.2px;text-transform:uppercase;margin:10px 4px 0}
 .apps button{position:relative;padding:18px 0;font-weight:700;font-size:14px;border:2px solid transparent}
-.app[data-a=netflix]{background:#3a0f12}.app[data-a=youtube]{background:#3a1414}
-.app[data-a=prime]{background:#0d2b3a}.app[data-a=disney]{background:#14224a}
-.app[data-a=hbo]{background:#2a1245}.app[data-a=appletv]{background:#26262b}.app[data-a=tubi]{background:#3a1650}
-.app[data-a=pluto]{background:#1d1d1d}.app[data-a=spotify]{background:#0f3321}
+.app:before{content:'';position:absolute;top:8px;left:8px;width:8px;height:8px;border-radius:50%;background:var(--dot,#9aa4b8)}
+.app .open{display:none;position:absolute;top:6px;right:6px;font-size:10px;line-height:1;font-weight:600;color:var(--ok);background:#3ecf8e1f;border-radius:8px;padding:3px 6px}
+.app.run .open{display:block}
 .app.now{border-color:var(--ok);box-shadow:0 0 16px #3ecf8e44}
-.app.bg:after{content:'';position:absolute;top:6px;right:6px;width:6px;height:6px;border-radius:50%;background:var(--ok)}
 .pre button{padding:11px 2px;font-weight:600;border:2px solid transparent;min-width:0}
 .pre button small{display:block;font-weight:400;font-size:11px;color:var(--dim);margin-top:4px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pre button.on,.timers button.on{border-color:var(--ok);box-shadow:0 0 12px #3ecf8e44}
@@ -1341,7 +1367,6 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
 .res img{width:96px;aspect-ratio:16/9;object-fit:cover;border-radius:8px;flex:none;background:#000;pointer-events:none}
 .res div{flex:1;min-width:0;font-size:13px}.res div span{display:block;color:var(--dim);font-size:11px;margin-top:3px}
 .res button{flex:none;padding:8px 12px;background:#ffffff14}
-#mvcont:not(:empty){margin-bottom:10px}
 .cont{display:block;width:100%;margin-top:6px;padding:11px 12px;text-align:left;font-size:14px}
 .card details{margin:0}.card summary{list-style:none;display:flex;justify-content:space-between;align-items:center;font-weight:600;padding:2px}
 .card summary::-webkit-details-marker{display:none}
@@ -1351,7 +1376,8 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
  color:var(--dim);font-size:12px;text-align:center;padding:10px}
 .dpad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:250px;margin:6px auto}
 .dpad button{aspect-ratio:1;border-radius:50%;font-size:22px;padding:0}.dpad span{display:block}
-#bar{position:fixed;left:0;right:0;bottom:0;background:#10131bf2;border-top:1px solid #ffffff14;padding:8px 12px max(8px,env(safe-area-inset-bottom))}
+#bar{position:fixed;left:0;right:0;bottom:0;background:#0b0d12;border-top:1px solid #ffffff14;padding:8px 12px max(8px,env(safe-area-inset-bottom))}
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){#bar{background:#0b0d12ed;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}}
 #bar>*{max-width:416px;margin-left:auto;margin-right:auto}
 #bar .row{margin-top:0;margin-bottom:6px}#bar button{padding:13px 0;font-weight:600}
 #keys.one{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-bottom:6px}#keys.one .row{display:contents}
@@ -1367,19 +1393,19 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
 
 <div class=card>
  <div class=top>
-  <div><div class=pill><span id=dot class=dot></span><span id=pwr>connecting...</span></div>
-   <div class=sub id=now></div></div>
-  <button class=off id=poff data-p="/power/off" hidden>&#9211; Power off</button>
- </div>
- <div id=offbox hidden>
-  <button class="big1 blue" data-p="/power/on">&#9728; Turn on</button>
-  <button class=small1 data-p="/power/on?mute=1">On + mute</button>
-  <div class=sub id=willopen></div>
+  <div><div class=pill><span id=dot class=dot></span><span id=pwr>connecting...</span></div></div>
+  <button class="ib pw" id=poff aria-label="Turn off"><svg class=pi viewBox="0 0 24 24"><!--ic:power--></svg><svg class=sp viewBox="0 0 24 24"><!--ic:spinner--></svg><span class=t>Turn on</span></button>
  </div>
  <div id=onbox>
-  <div class=hero><span id=volnum>--</span><small id=volcap>volume</small></div>
-  <input type=range id=vol min=0 max=100 value=0 aria-label=Volume>
-  <label class=sw><span>Muted</span><input type=checkbox id=mu></label>
+  <div class=vrow>
+   <button class=ib data-k=KEY_VOLDOWN data-r=1 aria-label="Volume down"><svg viewBox="0 0 24 24"><!--ic:minus--></svg></button>
+   <div class=hero><span id=volnum>--</span><small id=volcap>volume</small></div>
+   <button class=ib data-k=KEY_VOLUP data-r=1 aria-label="Volume up"><svg viewBox="0 0 24 24"><!--ic:plus--></svg></button>
+  </div>
+  <div class=srow>
+   <input type=range id=vol min=0 max=100 value=0 aria-label=Volume>
+   <button class="ib mt" id=mu aria-label=Mute aria-pressed=false><svg viewBox="0 0 24 24"><!--ic:volume-off--></svg></button>
+  </div>
  </div>
 </div>
 
@@ -1388,13 +1414,13 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
 
 <div class="card pre">
  <div class="row c3" style="margin-top:0">
-  <button data-p="/preset/movie" data-n=movie>&#127916; Movie<small></small><span class=chip>Active</span></button>
-  <button data-p="/preset/night" data-n=night>&#127769; Night<small></small><span class=chip>Active</span></button>
-  <button data-p="/preset/sports" data-n=sports>&#9917; Sports<small></small><span class=chip>Active</span></button>
+  <button data-p="/preset/movie" data-n=movie><svg class=ic viewBox="0 0 24 24"><!--ic:movie--></svg>Movie<small></small><span class=chip>Active</span></button>
+  <button data-p="/preset/night" data-n=night><svg class=ic viewBox="0 0 24 24"><!--ic:moon--></svg>Night<small></small><span class=chip>Active</span></button>
+  <button data-p="/preset/sports" data-n=sports><svg class=ic viewBox="0 0 24 24"><!--ic:ball--></svg>Sports<small></small><span class=chip>Active</span></button>
  </div>
  <div class="row c2">
-  <button class=off data-p="/preset/goodnight" data-n=goodnight>&#128164; Goodnight<small></small></button>
-  <button data-p="/preset/reset" data-n=reset>&#8635; Reset modes<small></small><span class=chip>Active</span></button>
+  <button class=off data-p="/preset/goodnight" data-n=goodnight><svg class=ic viewBox="0 0 24 24"><!--ic:bed--></svg>Goodnight<small></small></button>
+  <button data-p="/preset/reset" data-n=reset><svg class=ic viewBox="0 0 24 24"><!--ic:refresh--></svg>Reset modes<small></small><span class=chip>Active</span></button>
  </div>
 </div>
 
@@ -1407,7 +1433,8 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
   <input type=range id=mvpos min=0 max=100 value=0 aria-label="Position in the movie">
  </div>
  <div id=mvcont></div>
- <div id=mvpick>
+ <button class=link id=mvmore hidden>Choose another movie</button>
+ <div id=mvpick hidden>
   <div id=mvhead><select id=mvf aria-label=Movie></select>
   <div class=title id=mvtitle style="margin-top:8px"></div>
   <div class=sub id=mvinfo></div></div>
@@ -1585,14 +1612,15 @@ function show(j){
   $('dot').className='dot '+(j.power||'');
   $('h_srv').className='dot on';$('h_tv').className='dot '+(on?'on':j.power==='standby'?'standby':'bad');$('h_mac').className='dot '+(j.mac?'on':'bad');
   $('reach').textContent=j.reach?'phone reachable since '+j.reach+(j.reach_gap?' (lost '+j.reach_gap+' s)':''):'';
-  $('pwr').textContent=j.waking?'Waking...':on?'TV on':'TV '+(j.power==='standby'?'off':j.power);
-  $('now').textContent=on?(j.app?'Now on: '+j.app:playing?'Now on: movie from the Mac':'Home screen'):'';
-  $('poff').hidden=!on;$('offbox').hidden=on;$('onbox').hidden=!on;$('keys').hidden=!on;
-  $('willopen').textContent='Opens YouTube';
+  const wk=!!j.waking&&!on;
+  $('pwr').textContent=wk?'Waking…':on?'TV on · '+(j.app||(playing?'Movie from the Mac':'Home screen')):'TV '+(j.power==='standby'?'off':j.power);
+  const pb=$('poff');pb.className='ib pw'+(on?'':wk?' go wk':' go');pb.disabled=wk;
+  pb.setAttribute('aria-label',on?'Turn off':wk?'Waking':'Turn on');pb.querySelector('.t').textContent=wk?'Waking':'Turn on';
+  $('onbox').hidden=!on;$('keys').hidden=!on;
   all('.app',a=>{const n=a.dataset.a===j.app_key;a.classList.toggle('now',on&&n);
-    a.classList.toggle('bg',on&&!n&&(j.running_keys||[]).includes(a.dataset.a))});
-  if(j.ok){if(!dragging){vol.value=j.volume;$('volnum').textContent=j.volume}mu.checked=j.muted}
-  $('volcap').textContent=j.cap_now<100?'· max '+j.cap_now+(j.night?' tonight':''):'volume';
+    a.classList.toggle('run',on&&(n||(j.running_keys||[]).includes(a.dataset.a)))});
+  if(j.ok){if(!dragging){vol.value=j.volume;$('volnum').textContent=j.volume}mu.classList.toggle('on',!!j.muted);mu.setAttribute('aria-pressed',!!j.muted)}
+  $('volcap').textContent=j.cap_now<100?'volume · max '+j.cap_now+(j.night?' tonight':''):'volume';
   if(typeof j.guard==='boolean')gd.checked=j.guard;
   all('.pre button[data-n]',b=>b.classList.toggle('on',on&&b.dataset.n===j.preset));
   $('sl').textContent=j.sleep_left?clockOf(j.sleep_left)+' left':j.sleep_set?'TV timer, '+j.sleep_set+' min':'';
@@ -1607,7 +1635,9 @@ if(window.EventSource){const es=new EventSource('/events');
   es.onmessage=e=>{live=true;show(JSON.parse(e.data))};es.onerror=()=>{live=false;offline()}}
 setInterval(()=>{if(!live)poll()},2500);poll();
 gd.onchange=async()=>{await send('/guard/'+(gd.checked?'on':'off'),true);poll()};
-mu.onchange=async()=>{await send('/mute/'+(mu.checked?'on':'off'),true);poll()};
+mu.onclick=async()=>{await send('/mute/'+(mu.classList.contains('on')?'off':'on'),true);poll()};
+$('poff').onclick=()=>{navigator.vibrate&&navigator.vibrate(12);
+  if(tvPower==='on'){if(confirm('Turn the TV off?'))send('/power/off',false)}else send('/power/on',false)};
 vol.oninput=()=>{dragging=true;$('volnum').textContent=vol.value};
 vol.onchange=async()=>{await send('/volume/'+vol.value,true);dragging=false;poll()};
 // drag the big number up or down
@@ -1691,19 +1721,27 @@ function mvSubs(){
   if(v.incomplete){$('mvtitle').textContent=s.title+' · incomplete file ('+v.incomplete+'% blank)';$('mvtitle').hidden=false}
   else $('mvtitle').hidden=mvList.length>1;
 }
+let mvOpen=false,mvOk=true;
+const applyPick=()=>{$('mvpick').hidden=!mvOk||!(playing||mvOpen);$('mvmore').hidden=!mvOk||playing||!mvList.length;
+  $('mvmore').textContent=mvOpen?'Hide the list':'Choose another movie'};
+$('mvmore').onclick=()=>{mvOpen=!mvOpen;applyPick()};
 function mvShare(ok,msg){
-  $('mvpick').hidden=!ok;
+  mvOk=ok;applyPick();
   $('mvmsg').textContent=ok?msg:'Mac not sharing. Start Movie Sharing on it.';
 }
-function drawContinue(){
+const leftText=s=>s>=3600?Math.floor(s/3600)+'h '+String(Math.floor(s%3600/60)).padStart(2,'0')+'m left':Math.max(1,Math.round(s/60))+'m left';
+function drawContinue(){   // one line: title · quality · subtitles · time left, and a button
   const box=$('mvcont');box.textContent='';
-  const list=mvList.filter(v=>v.resume>30).sort((a,b)=>b.seen-a.seen).slice(0,3);
-  if(!list.length)return;
-  const head=document.createElement('div');head.className='sub';head.textContent='Continue watching';box.append(head);
-  list.forEach(v=>{const b=document.createElement('button');b.className='cont';
-    b.textContent=(v.show?v.label+' · '+v.show:scene(v.name).title)+' · '+hms(v.resume);
-    if(v.incomplete){b.disabled=true;b.textContent+=' · incomplete file'}
-    b.onclick=()=>{say('starting\u2026',false,8000);post('/movie/play',JSON.stringify({id:v.id,sub:'auto'})).then(mvPoll)};box.append(b)});
+  const v=mvList.filter(x=>x.resume>30&&!x.incomplete).sort((a,b)=>b.seen-a.seen)[0]||mvList.find(x=>!x.incomplete);
+  if(!v)return;
+  const s=v.show?{...scene(v.name),title:v.show+' '+v.label}:scene(v.name),en=v.subs.find(x=>/^eng?\\b/i.test(x.label));
+  const left=v.dur?Math.max(0,v.dur-(v.resume>30?v.resume:0)):0;
+  const row=document.createElement('div');row.className='mvline';
+  const t=document.createElement('div');t.className='mvtxt';
+  t.textContent=[s.title.replace(/ \\(\\d{4}\\)$/,''),s.res,en?'EN':v.subs.length?'subs':'no subs',left?leftText(left):''].filter(Boolean).join(' · ');
+  const b=document.createElement('button');b.className='blue';b.textContent=v.resume>30?'Resume':'Play';
+  b.onclick=()=>{say('starting\u2026',false,8000);post('/movie/play',JSON.stringify({id:v.id,sub:'auto'})).then(mvPoll)};
+  row.append(t,b);box.append(row);
 }
 async function mvLoad(){
   try{const j=await (await fetch('/movies')).json();
@@ -1727,7 +1765,7 @@ async function mvLoad(){
 }
 async function mvPoll(){
   try{const j=await (await fetch('/movie/status')).json();mvSt=j;playing=!!j.playing;
-    $('mvnow').hidden=!playing;$('mvcont').hidden=playing||$('mvpick').hidden;$('mvnext').hidden=!(playing&&j.next);$('mvsubline').hidden=!(playing&&j.sub_pending);$('mvsubgo').hidden=!j.sub_ready;$('mvsubtext').textContent=j.sub_ready?'':'Subtitles after conversion'+(j.convert_pct?' ('+j.convert_pct+'%)':'');$('mvhead').hidden=$('mvstart').hidden=playing;$('movrow').hidden=!playing;$('navrow').hidden=playing;$('keys').classList.toggle('one',!playing);
+    $('mvnow').hidden=!playing;$('mvcont').hidden=playing||!mvOk;applyPick();$('mvnext').hidden=!(playing&&j.next);$('mvsubline').hidden=!(playing&&j.sub_pending);$('mvsubgo').hidden=!j.sub_ready;$('mvsubtext').textContent=j.sub_ready?'':'Subtitles after conversion'+(j.convert_pct?' ('+j.convert_pct+'%)':'');$('mvhead').hidden=$('mvstart').hidden=playing;$('movrow').hidden=!playing;$('navrow').hidden=playing;$('keys').classList.toggle('one',!playing);
     if(!playing){$('mvs').parentNode.hidden=false;return}
     if(j.next)$('mvnexttext').textContent='Next: '+j.next.label+' in '+j.next.in+' s';
     const left=Math.max(0,j.dur-j.pos),end=new Date(Date.now()+left*1000);
@@ -1808,14 +1846,15 @@ setInterval(loadQueue,5000);loadQueue();
 def render_page():
     """The remote, with the app grid from config.json filled in."""
     listed = apps()
-    grid = "".join(f'<button class=app data-a="{html.escape(k)}">{html.escape(label)}</button>' for k, (label, _) in listed.items())
+    grid = "".join(f'<button class=app data-a="{html.escape(k)}" style="--dot:{app_color(k)}"><span class=open>open</span>{html.escape(label)}</button>'
+                   for k, (label, _) in listed.items())
     volume = "".join(f'<div class=line><span>{html.escape(label)}</span><input type=number id="av_{html.escape(k)}" min=0 max=100></div>'
                      for k, (label, _) in listed.items())
     page = PAGE
     for mark, text in (("<!--APPS-GRID-->", grid), ("<!--APPS-VOLUME-->", volume), ("/*APP-KEYS*/[]", json.dumps(list(listed))),
                        ("<!--SEARCH-->", SEARCH_HTML), ("<!--QR-->", QR_SVG), ("<!--QUEUE-URL-->", QUEUE_URL), ("/*SEARCH-JS*/", SEARCH_JS)):
         page = page.replace(mark, text)
-    return page
+    return re.sub(r"<!--ic:([a-z-]+)-->", lambda m: ICONS[m[1]], page)
 
 
 def render_queue_page():

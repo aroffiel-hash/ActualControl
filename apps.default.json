@@ -1,11 +1,11 @@
 [
- {"key": "youtube", "label": "YouTube", "id": "111299001912"},
- {"key": "netflix", "label": "Netflix", "id": "3201907018807"},
- {"key": "prime", "label": "Prime", "id": "3201910019365"},
- {"key": "disney", "label": "Disney+", "id": "3201901017640"},
- {"key": "hbo", "label": "HBO Max", "id": "3202301029760"},
- {"key": "appletv", "label": "Apple TV", "id": "3201807016597"},
- {"key": "tubi", "label": "Tubi", "id": "3201504001965"},
- {"key": "pluto", "label": "Pluto TV", "id": "3201808016802"},
- {"key": "spotify", "label": "Spotify", "id": "3201606009684"}
+ {"key": "youtube", "label": "YouTube", "id": "111299001912", "color": "#ff0033"},
+ {"key": "netflix", "label": "Netflix", "id": "3201907018807", "color": "#e50914"},
+ {"key": "prime", "label": "Prime", "id": "3201910019365", "color": "#00a8e1"},
+ {"key": "disney", "label": "Disney+", "id": "3201901017640", "color": "#2f6bff"},
+ {"key": "hbo", "label": "HBO Max", "id": "3202301029760", "color": "#8b5cf6"},
+ {"key": "appletv", "label": "Apple TV", "id": "3201807016597", "color": "#c7c7cc"},
+ {"key": "tubi", "label": "Tubi", "id": "3201504001965", "color": "#ff6a3d"},
+ {"key": "pluto", "label": "Pluto TV", "id": "3201808016802", "color": "#ffd400"},
+ {"key": "spotify", "label": "Spotify", "id": "3201606009684", "color": "#1db954"}
 ]

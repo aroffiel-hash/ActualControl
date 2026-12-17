@@ -19,8 +19,8 @@ ON = {"ok": True, "power": "on", "waking": False, "guard": True, "sleep_left": 0
       "app_key": "youtube", "running": ["YouTube", "Netflix"], "running_keys": ["youtube", "netflix"], "sleep_tv": True, "volume": 24, "muted": False,
       "cap_now": 30, "preset": "movie", "sleep_set": 60, "ad_set": 0, "mac": True}
 FILM = {"id": "abc", "name": "Paper.Tiger.2026.1080p.WEB-DL.DDP5.1.H264-GRP",
-        "subs": [{"id": "e3", "label": "eng English SDH"}], "resume": 1410, "seen": 2}
-EP = {"id": "ep2", "name": "Test.Show.S01E02.1080p", "subs": [], "resume": 750, "seen": 1, "show": "Test Show", "season": 1, "episode": 2, "label": "S01E02"}
+        "subs": [{"id": "e3", "label": "eng English SDH"}], "resume": 1410, "seen": 2, "dur": 6840}
+EP = {"id": "ep2", "name": "Test.Show.S01E02.1080p", "subs": [], "resume": 750, "seen": 1, "dur": 2700, "show": "Test Show", "season": 1, "episode": 2, "label": "S01E02"}
 LIST = {"ok": True, "videos": [FILM, EP]}
 BROKEN = {"ok": True, "videos": [{**FILM, "incomplete": 23}, EP]}
 IDLE = {"ok": True, "playing": False}

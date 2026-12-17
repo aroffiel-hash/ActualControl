@@ -181,7 +181,17 @@ def make_srt(path, sub):
     return out
 
 
+LENGTHS = {}
+
+
 def length(path):
+    key = (path, os.path.getmtime(path))
+    if key not in LENGTHS:
+        LENGTHS[key] = _length(path)
+    return LENGTHS[key]
+
+
+def _length(path):
     out = subprocess.run([FF + "ffprobe", "-v", "error", "-of", "csv=p=0", "-show_entries", "format=duration", path],
                          capture_output=True, text=True, timeout=60).stdout
     return int(float(out or 0))
@@ -352,7 +362,7 @@ class H(BaseHTTPRequestHandler):
                     items = sorted(all_.items(), key=lambda kv: -os.path.getmtime(kv[1]))
                     return self.reply(200, {"ok": True, "videos": [
                         {"id": i, "name": os.path.splitext(os.path.basename(p))[0][-90:],
-                         "subs": [{"id": s[0], "label": s[1]} for s in subtitles(p)], "incomplete": known_incomplete(p),
+                         "subs": [{"id": s[0], "label": s[1]} for s in subtitles(p)], "incomplete": known_incomplete(p), "dur": length(p),
                          **(episode(p) or {})} for i, p in items]})
                 path = all_.get(q.get("id"))
                 if url.path == "/api/ready" and path:
