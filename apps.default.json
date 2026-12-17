@@ -7,5 +7,6 @@
  {"key": "appletv", "label": "Apple TV", "id": "3201807016597", "color": "#c7c7cc"},
  {"key": "tubi", "label": "Tubi", "id": "3201504001965", "color": "#ff6a3d"},
  {"key": "pluto", "label": "Pluto TV", "id": "3201808016802", "color": "#ffd400"},
- {"key": "spotify", "label": "Spotify", "id": "3201606009684", "color": "#1db954"}
+ {"key": "spotify", "label": "Spotify", "id": "3201606009684", "color": "#1db954"},
+ {"key": "jellyfin", "label": "Jellyfin", "id": "AprZAARz4r.Jellyfin", "color": "#aa5cc3"}
 ]

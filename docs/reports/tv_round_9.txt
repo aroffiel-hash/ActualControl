@@ -1,0 +1,56 @@
+ActualControl - TV round 9: Jellyfin on the TV
+Date: 2026-12-17. TV muted (mute was found off at volume 28 midway, by someone else; mute put back on, volume left).
+
+SUMMARY
+- The official Jellyfin Tizen app is built from source and installed with our certificate.
+  App id: AprZAARz4r.Jellyfin (package AprZAARz4r, version 0.1.0 as the app reports it).
+- REST launch by id works (through the phone, as every launch); the app opens on "Seleccionar servidor"
+  (photo: docs/photos/jellyfin/r9_server_screen.jpg). The owner signs in on the TV once; the library photo waits
+  for that.
+- "Jellyfin" tile in the app grid. The TV never reports a sideloaded app as visible, so the server now treats an app
+  it launched as the one in front until something else shows; idle-off and the switch-back rules use that.
+- The login is in the phone's config.json only ("jellyfin": url, user, password). Not in the repo, not in any report.
+
+1. BUILD
+   Server: Jellyfin 10.11.11 (from /System/Info/Public, no login needed).
+   jellyfin-web: tag v10.11.11 (matches the server). jellyfin-tizen: master 31408c1 (2025-10-24; the repo has no tags).
+   Build per their README, with two deviations:
+   - jellyfin-web 10.11 refuses npm 11 ("npm >=9.6.4 <11"); built with `npx npm@10` on Node 26. Fine otherwise.
+   - `tizen build-web` crashes in our Tizen CLI (NoClassDefFoundError org.tizen.web.common.WebConstant). It only
+     copies the app's files into .buildResult, so I copied config.xml, icon.png, index.html, tizen.js, LICENSE and
+     www/ myself and packaged that with tools/tvapp_install.sh (now takes a directory and a package id).
+   Package signed with our existing Samsung certificate (profile TV). Install: "install completed" in 14 s. 33 MB.
+   Exact steps and the update procedure: docs/jellyfin.md.
+
+2. VERIFY
+   REST status: {"id":"AprZAARz4r.Jellyfin","name":"Jellyfin","running":false,"visible":false} - it stays false even
+     while the app is on screen, exactly like our own app.
+   REST launch: works. The TV answers the POST only once the app is up, which took 14 s; the server gave up after 5 s
+     and reported "TimeoutError" although the app had opened. Wait raised to 20 s; now answers "ok".
+   Photo after launch: Jellyfin's "Seleccionar servidor" (no server found by discovery, "Agregar servidor").
+   Library screen: not yet - needs the owner's sign-in on the TV (I don't sign in to anything).
+
+3. TILE, IDLE-OFF, SWITCH-AWAY
+   Tile: {"key":"jellyfin","label":"Jellyfin","id":"AprZAARz4r.Jellyfin","color":"#aa5cc3"} added to the phone's
+     config.json "apps" (shown on the page) and to apps.default.json / config.example.json for a fresh phone.
+   "Launched by us" (server.py): an app whose id is not a number (sideloaded) counts as in front after the server
+     launches it, until another known app is seen visible, our TV app says hello, or the TV goes off.
+     - Page: shows Jellyfin in front (green ring). /idle: "app on screen ['AprZAARz4r.Jellyfin']" -> 4 h rule.
+     - Leaving a scene: Jellyfin -> Stars -> tap again -> "back to Jellyfin"; photo shows Jellyfin on screen.
+       (Before the fix this would have said "the previous app did not open": it waited for "visible".)
+     - Menu routines: they close by launching our app, then relaunch the app that was in front; with Jellyfin in
+       front that now works the same way. Not run this round (they change TV settings).
+     - Not covered: Jellyfin opened from Smart Hub or the TV remote is not seen. With apps_complete off (current
+       setting) idle-off gives that the same 4 h rule anyway.
+   Open: whether relaunching Jellyfin resumes it or reloads it (a reload would stop a playing film after a sound or
+     sleep routine). Can only be tested after sign-in, with something playing.
+   Tests: tools/idle_test.py 18/18, tools/monitor_test.py 19/19, holes_test ok.
+
+4. UPDATES: docs/jellyfin.md "Updating when Jellyfin releases a new version" (HANDOFF links to it).
+
+5. LATER (separate task, not started): browse-and-cast through our own player using the Jellyfin API.
+
+NOTES
+   - The server is reached over plain http on the internet (tonma.duckdns.org:42069), so the TV app's login and the
+     stream travel unencrypted. Worth putting https in front of it (a reverse proxy) when convenient.
+   - Volume was 28 and unmuted midway through; not done by me. Mute is back on; I left the volume where it was.

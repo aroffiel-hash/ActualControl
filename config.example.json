@@ -59,6 +59,12 @@
    "label": "Spotify",
    "id": "3201606009684",
    "color": "#1db954"
+  },
+  {
+   "key": "jellyfin",
+   "label": "Jellyfin",
+   "id": "AprZAARz4r.Jellyfin",
+   "color": "#aa5cc3"
   }
  ],
  "next_episode": true,
@@ -69,5 +75,10 @@
  "apps_complete": false,
  "idle_warn": true,
  "idle_warn_seconds": 180,
- "_note": "Copy to config.json and adjust. config.json is not committed. Network addresses (TV 192.168.1.84, phone 192.168.1.81, Mac 192.168.1.137) are constants at the top of server.py, movie_share.py and tools/; the TV token lives in token.txt (not committed)."
+ "_note": "Copy to config.json and adjust. config.json is not committed. Network addresses (TV 192.168.1.84, phone 192.168.1.81, Mac 192.168.1.137) are constants at the top of server.py, movie_share.py and tools/; the TV token lives in token.txt (not committed).",
+ "jellyfin": {
+  "url": "http://your-server:8096",
+  "user": "",
+  "password": ""
+ }
 }

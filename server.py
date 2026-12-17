@@ -515,6 +515,26 @@ def read_app(app_id):
         return None, False          # no answer: never to be taken for "not on screen"
 
 
+# Sideloaded apps (ids like "AprZAARz4r.Jellyfin", installed with our certificate) are never "visible" or "running"
+# in the TV's REST status. When we launch one, it counts as the app in front until another known app shows up,
+# our TV app says hello, or the TV goes off. Unverified by nature: nothing on the TV confirms it.
+LAUNCHED = {"key": None, "id": None, "t": 0}
+
+
+def sideloaded(app_id):
+    return not str(app_id).isdigit()
+
+
+def mark_launched(key):
+    app_id = apps().get(key, ("", ""))[1]
+    if sideloaded(app_id):
+        LAUNCHED.update(key=key, id=app_id, t=time.time())
+
+
+def forget_launched():
+    LAUNCHED.update(key=None, id=None, t=0)
+
+
 def read_apps():
     listed = apps()
     ids = [i for _, i in listed.values()] + list(ALSO_WATCHED)
@@ -523,6 +543,11 @@ def read_apps():
     SEEN["apps"] = {i: (at, visible, running) for i, (visible, running) in got.items()}
     running = [k for k, (_, i) in listed.items() if got[i][1]]
     front = next((k for k, (_, i) in listed.items() if got[i][0]), None)
+    if front:
+        forget_launched()
+    elif LAUNCHED["key"] in listed:
+        front = LAUNCHED["key"]
+        running = running + [front]
     NOW.update(app=listed[front][0] if front else None, app_key=front,
                running=[listed[k][0] for k in running], running_keys=running)
 
@@ -539,6 +564,7 @@ def monitor_step(now, due):
         due["on"] = on
     if not on:
         NOW.update(app=None, app_key=None, running=[], running_keys=[])
+        forget_launched()
         return
     if now >= due.get("sound", 0):      # faster while a page is watching or the volume limit is active
         due["sound"] = now + (1 if EVENTS.listeners else 2 if cap_now() < 100 else 5)
@@ -617,6 +643,8 @@ def log_idle(text):
 
 def app_visible(app_id):
     """True or False from the monitor; raises when the TV did not say, so silence never counts as idle."""
+    if app_id == LAUNCHED["id"]:
+        return True
     at, visible, _ = SEEN["apps"].get(app_id, (0, None, False))
     if visible is None or time.time() - at > 30:
         raise OSError("the TV did not say which app is on screen")
@@ -949,7 +977,7 @@ class TV:
         # The REST launch works on this Tizen 6 set; the websocket launch is accepted but ignored.
         try:
             req = urllib.request.Request(f"http://{TV_IP}:8001/api/v2/applications/{app_id}", method="POST")
-            urllib.request.urlopen(req, timeout=5).read()
+            urllib.request.urlopen(req, timeout=20).read()
             return True, "ok"
         except Exception as e:
             return False, f"{type(e).__name__}: {e}"
@@ -960,6 +988,7 @@ tv = TV()
 
 def power_off():
     """KEY_POWER toggles, so press only while the TV is on, then confirm it really went off."""
+    forget_launched()
     for _ in range(3):
         if power_state() == "standby" or not tv_is_on():
             return True, "TV is off"
@@ -987,7 +1016,10 @@ def press(seq):
 
 def front_app():
     """Ask the TV right now (NOW is polled and can be several seconds old)."""
-    return next((k for k, st in app_statuses().items() if st.get("visible")), None)
+    shown = next((k for k, st in app_statuses().items() if st.get("visible")), None)
+    if shown:
+        forget_launched()
+    return shown or LAUNCHED["key"]
 
 
 # Gallery. The blind menu routines press their keys over it, so a lost key or a stray OK lands on
@@ -996,7 +1028,13 @@ MENU_APP = "3201710015037"
 
 
 def open_and_wait(app_id):
-    tv.app(app_id)
+    ok, _ = tv.app(app_id)
+    if sideloaded(app_id):         # never "visible" over REST: the launch's answer is all there is
+        key = next((k for k, (_, i) in apps().items() if i == app_id), None)
+        if ok and key:
+            mark_launched(key)
+        time.sleep(2)
+        return ok
     for _ in range(10):
         time.sleep(1)
         if app_status(app_id).get("visible"):
@@ -1012,7 +1050,8 @@ def settle(key):
     if not key:
         return True, "ok"
     for _ in range(2):
-        tv.app(apps()[key][1])
+        if tv.app(apps()[key][1])[0]:
+            mark_launched(key)
         time.sleep(3)
         if front_app() == key:
             return True, "ok"
@@ -1168,6 +1207,8 @@ def launch_app(key):
         except Exception:
             pass
     ok, msg = tv.app(apps()[key][1])
+    if ok:
+        mark_launched(key)
     if ok and fresh:
         def pick_profile():
             time.sleep(12)
@@ -2982,6 +3023,7 @@ class Handler(BaseHTTPRequestHandler):
                     if text.startswith("scene:"):
                         TVAPP["scene"] = text[6:]
                     TVAPP["last"] = {"t": round(time.time(), 1), "from": peer, "text": text}
+                    forget_launched()       # our app is in front now
                     TVAPP["log"].append(TVAPP["last"])
                     note("tvapp", text=text)
         except (OSError, ValueError):
