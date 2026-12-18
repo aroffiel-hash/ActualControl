@@ -1683,6 +1683,9 @@ body.wide{max-width:none}body.wide #stat{max-width:calc(var(--n)*440px + (var(--
  <label class=sw><span>Every installed app is in the list (needed for the line above)</span><input type=checkbox id=i_all></label>
  <label class=sw><span>Warn first: volume dips 3 minutes before</span><input type=checkbox id=i_warn></label>
  <div class=sub>Never while a movie is playing. Keys on the TV's own remote are not seen.</div>
+ <label class=sw><span>Lock-screen controls (this phone; plays silence so iOS shows them)</span><input type=checkbox id=lsw></label>
+ <div class=sub>Shows what the TV plays on the lock screen and in Control Center, with play/pause, next and ±15 s. It
+  takes over the phone's audio (other music stops) while on.</div>
  <div class=sec>Page layout (this browser only)</div>
  <div class="row c2"><button id=arrset>Arrange sections</button><button id=layreset>Reset layout</button></div>
 </details></div>
@@ -1809,6 +1812,7 @@ function show(j){
   const tm=[];if(j.sleep_left)tm.push('Sleep '+clockOf(j.sleep_left));else if(j.sleep_set)tm.push('Sleep '+j.sleep_set+' min (TV timer)');
   if(j.ad_left)tm.push('Ad mute '+clockOf(j.ad_left));setSum('timers',tm.join(' · '));
   if(j.page_v&&j.page_v!==PAGE_V)newVersion();
+  if(j.np&&lsOn())lsUpdate(j.np);
 }
 all('details[id]',d=>{d.open=localStorage.getItem(d.id)==='1';d.addEventListener('toggle',()=>localStorage.setItem(d.id,d.open?'1':'0'))});
 // ---------------- sections: fold, summaries, arrange (UI pass 3) ----------------
@@ -1877,6 +1881,38 @@ const drop=()=>{if(!DR)return;const {b,ph}=DR;DR=null;ph.replaceWith(b);b.classL
   L.order=order;if(lmode()==='grid')L.cols=cols;saveLay();layout()};
 addEventListener('pointerup',drop);addEventListener('pointercancel',drop);
 layout();
+// ---------------- lock-screen controls (round 11) ----------------
+// iOS shows Now Playing only for a page that plays audio: a silent 10 s loop keeps it there. Metadata, position and
+// play state come from the state stream (np); every button goes to the phone, which sends it to whatever plays.
+const lsOn=()=>localStorage.getItem('lockscreen')==='1';
+let lsAudio=null,lsMeta='',lsHiddenAt=0,lsTracks=null;
+const lslog=o=>{if(lsOn())fetch('/np/log',{method:'POST',body:JSON.stringify(Object.assign({standalone:!!navigator.standalone,vis:document.visibilityState,
+  since_hidden_s:lsHiddenAt?Math.round((Date.now()-lsHiddenAt)/1000):0},o)),keepalive:true}).catch(()=>{})};
+const npAct=a=>fetch('/np/'+a,{method:'POST'}).then(r=>r.json()).then(j=>{if(!j.ok)say(j.msg,true)}).catch(()=>{});
+function lsHandlers(){if(!('mediaSession' in navigator))return;const h=(n,f)=>{try{navigator.mediaSession.setActionHandler(n,f)}catch(e){}};
+  h('play',()=>npAct('play'));h('pause',()=>npAct('pause'));h('stop',()=>npAct('stop'));
+  h('nexttrack',()=>npAct('next'));h('previoustrack',()=>npAct('prev'));
+  h('seekforward',()=>npAct('fwd'));h('seekbackward',()=>npAct('back'));h('seekto',null)}
+function lsStart(){if(!lsAudio){lsAudio=new Audio('/silence.m4a');lsAudio.loop=true;lsAudio.preload='auto'}
+  return lsAudio.play().then(()=>{lsHandlers();lsMeta='';lsTracks=null;lslog({what:'enabled'});poll();return true})
+    .catch(()=>{say('Tap the page once to start the lock-screen controls',false,4000);return false})}
+function lsStop(){if(lsAudio)lsAudio.pause();if('mediaSession' in navigator){navigator.mediaSession.metadata=null;navigator.mediaSession.playbackState='none'}}
+function lsUpdate(np){if(!('mediaSession' in navigator)||!lsAudio||lsAudio.paused)return;const ms=navigator.mediaSession;
+  const art=new URL(np.art||'/apple-touch-icon.png',location.href).href,key=[np.title,np.artist,np.album,art].join('|');
+  if(key!==lsMeta){lsMeta=key;try{ms.metadata=new MediaMetadata({title:np.title||'TV',artist:np.artist||'',album:np.album||'',
+    artwork:[{src:art,sizes:'512x512',type:/[.]png/.test(art)?'image/png':/[.]svg/.test(art)?'image/svg+xml':'image/jpeg'}]})}catch(e){}}
+  // iOS shows next/previous or ±15 s, never both: track buttons for music and Jellyfin, ±15 s for a movie or an app
+  const tracks=np.kind==='music'||np.kind==='jellyfin';if(tracks!==lsTracks){lsTracks=tracks;try{
+    ms.setActionHandler('nexttrack',tracks?()=>npAct('next'):null);ms.setActionHandler('previoustrack',tracks?()=>npAct('prev'):null)}catch(e){}}
+  ms.playbackState=np.playing?'playing':'paused';
+  try{if(np.dur>0)ms.setPositionState({duration:np.dur,position:Math.max(0,Math.min(np.pos||0,np.dur)),playbackRate:np.playing?1:0.0001});else ms.setPositionState()}catch(e){}}
+$('lsw').checked=lsOn();
+$('lsw').onchange=()=>{localStorage.setItem('lockscreen',$('lsw').checked?'1':'0');if($('lsw').checked)lsStart();else{lslog({what:'disabled'});lsStop()}};
+if(lsOn()){lsStart();addEventListener('pointerdown',()=>{if(lsOn()&&(!lsAudio||lsAudio.paused))lsStart()},{once:true,capture:true})}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)lsHiddenAt=Date.now();
+  lslog({what:document.hidden?'hidden':'visible'});if(!document.hidden)lsHiddenAt=0});
+let lsN=0;setInterval(()=>lslog({what:'beat',n:++lsN}),30000);
+if(window.EventSource)addEventListener('online',()=>lslog({what:'online'}));
 let live=false;
 if(window.EventSource){const es=new EventSource('/events');
   es.onmessage=e=>{live=true;show(JSON.parse(e.data))};es.onerror=()=>{live=false;offline()}}
@@ -2371,6 +2407,7 @@ def cast_later(link):
 def state_payload():
     power = seen_power()      # no TV call anywhere here: /state and SSE are served from the monitor
     base = {"power": power, "waking": WAKE["active"], "guard": GUARD["on"], "sleep_left": _left("sleep"), "ad_left": _left("ad")}
+    base["np"] = dict(NP)
     base.update(cap_now=cap_now(), night=cap_now() < CONFIG["cap"], mac=time.time() - movie_ctl.HOST["seen"] <= 70,
                 reach=time.strftime("%d/%m %H:%M", time.localtime(REACH["since"])), reach_gap=REACH["gap"],
                 preset=LAST["preset"], preset_sound=PRESETS.get(LAST["preset"] or "", {}).get("sound"), page_v=VERSION["server"], sleep_set=LAST["sleep"] if time.time() < LAST["sleep_until"] else 0, ad_set=LAST["ad"])
@@ -2397,6 +2434,103 @@ class Events(threading.Condition):
 
 
 EVENTS = Events()
+
+
+# ---------------- lock screen (round 11): what plays, for the phone's Media Session, and its buttons ----------------
+NP = {"kind": "none", "title": "", "artist": "", "album": "", "art": "", "pos": 0, "dur": 0, "playing": False}
+LS = {"seen": 0.0, "log": collections.deque(maxlen=400), "app_paused": False}
+LS_FILE = os.path.join(HERE, "lockscreen.log")
+
+
+def ls_log(**kv):
+    """Lock-screen test log: page events and event-stream connects, kept in memory and in ~/tv/lockscreen.log."""
+    kv = {"at": time.strftime("%H:%M:%S"), "t": round(time.time(), 1), **kv}
+    LS["log"].append(kv)
+    try:
+        with open(LS_FILE, "a") as f:
+            f.write(json.dumps(kv) + "\n")
+    except OSError:
+        pass
+
+
+def np_read():
+    """What the TV plays right now: our music, a movie from the Mac, Jellyfin (asked only while a lock screen
+    listens), else the app in front."""
+    item, tvm = music_now(), MUSIC["tv"]
+    if item and TVAPP["scene"].split("?")[0] == "music" and TVAPP["clients"] and tvm.get("state") in ("playing", "paused", "buffering"):
+        art = item.get("image") or (f"https://i.ytimg.com/vi/{item['ref']}/hqdefault.jpg" if item["kind"] == "yt" else "")
+        return {"kind": "music", "title": item.get("title") or "", "artist": item.get("artist") or "", "album": item.get("album") or "",
+                "art": art, "pos": tvm.get("t") or 0, "dur": tvm.get("dur") or item.get("duration") or 0, "playing": tvm.get("state") != "paused"}
+    if movie_ctl.CUR["id"]:
+        st = movie_ctl.status()
+        if st.get("playing"):
+            name = st.get("name") or "Movie"
+            return {"kind": "movie", "title": name if st.get("cast") else re.sub(r"[._]+", " ", name).strip(), "artist": "Movie from the Mac",
+                    "album": "", "art": "", "pos": st.get("pos") or 0, "dur": st.get("dur") or 0, "playing": st.get("state") != "PAUSED_PLAYBACK"}
+    if LAUNCHED["key"] == "jellyfin" and jellyfin.configured() and time.time() - LS["seen"] < 600:
+        try:
+            info = jellyfin.lockscreen_info()
+            if info:
+                return info
+        except Exception:
+            pass
+    on = seen_power() == "on"
+    return {"kind": "app" if on else "none", "title": (NOW["app"] or "Home screen") if on else "TV off", "artist": "Samsung TV",
+            "album": "", "art": "", "pos": 0, "dur": 0, "playing": on and bool(NOW["app_key"]) and not LS["app_paused"]}
+
+
+def np_loop():
+    while True:
+        try:
+            if EVENTS.listeners or time.time() - LS["seen"] < 600:
+                NP.clear(); NP.update(np_read())
+        except Exception:
+            pass
+        time.sleep(2 if NP.get("kind") in ("music", "movie") else 4)
+
+
+def np_action(action):
+    """The lock-screen buttons and the Shortcuts: play/pause, next, previous, +-15 s, stop, on whatever plays."""
+    np = np_read()
+    kind = np["kind"]
+    if kind == "music":
+        op = {"playpause": "toggle", "play": "play", "pause": "pause", "next": "next", "prev": "prev", "stop": "leave"}.get(action)
+        if action in ("fwd", "back"):
+            return music_cmd({"op": "seek", "t": max(0, (np["pos"] or 0) + (15 if action == "fwd" else -15))})
+        return music_cmd({"op": op}) if op else (False, "not for music")
+    if kind == "movie":
+        if action in ("playpause", "play", "pause"):
+            act = action if action != "playpause" else ("pause" if np["playing"] else "resume")
+            return movie_ctl.control("resume" if act == "play" else act)
+        if action in ("fwd", "back"):
+            return movie_ctl.control("skip", "15" if action == "fwd" else "-15")
+        if action == "stop":
+            return movie_ctl.control("stop")
+        return False, "a movie has no next or previous"
+    if kind == "jellyfin":
+        cmd = {"playpause": "PlayPause", "play": "Unpause", "pause": "Pause", "next": "NextTrack", "prev": "PreviousTrack", "stop": "Stop"}.get(action)
+        try:
+            if action in ("fwd", "back"):
+                jellyfin.remote(np["session"], "Seek", (np["pos"] or 0) + (15 if action == "fwd" else -15))
+            elif cmd:
+                jellyfin.remote(np["session"], cmd)
+            else:
+                return False, "unknown action"
+            return True, f"Jellyfin {action}, sent"
+        except Exception as e:
+            return False, f"Jellyfin: {type(e).__name__}"
+    if kind == "app":        # an app's own player: media keys; play/pause alternates (the TV never says which it is)
+        if action in ("playpause", "play", "pause"):
+            pause = action == "pause" or (action == "playpause" and not LS["app_paused"])
+            ok, msg = tv.key("KEY_PAUSE" if pause else "KEY_PLAY")
+            if ok:
+                LS["app_paused"] = pause
+            return ok, ("paused" if pause else "play") + ", sent, unverified"
+        key = {"fwd": "KEY_FF", "back": "KEY_REWIND", "stop": "KEY_STOP"}.get(action)
+        if key:
+            return tv.key(key)
+        return False, "no next or previous for an app"
+    return False, "the TV is off"
 
 
 def publisher():
@@ -2656,6 +2790,15 @@ def music_prune():
                 continue
             total -= size
             MUSIC["jobs"].pop(k, None)
+
+
+SILENCE = os.path.join(HERE, "silence.m4a")
+
+
+def make_silence():
+    if not os.path.exists(SILENCE):
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
+                        "-t", "10", "-c:a", "aac", "-b:a", "32k", "-y", SILENCE], timeout=60)
 
 
 def music_now():
@@ -3113,6 +3256,11 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.close_connection = True
         sent, quiet = None, time.time()
+        ua = self.headers.get("User-Agent", "")
+        iphone = "iPhone" in ua
+        if iphone:
+            ls_log(what="stream open", ip=self.client_address[0], app="standalone" if "Safari" not in ua else "safari")
+        t_open = time.time()
         with EVENTS:
             EVENTS.listeners += 1
             EVENTS.notify_all()
@@ -3130,6 +3278,8 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             pass        # the page went away
         finally:
+            if iphone:
+                ls_log(what="stream closed", ip=self.client_address[0], lasted_s=round(time.time() - t_open))
             with EVENTS:
                 EVENTS.listeners -= 1
 
@@ -3206,6 +3356,13 @@ class Handler(BaseHTTPRequestHandler):
             self.thumb(path[len("/thumb/"):])
         elif path == "/music/library":
             self._json(200, music_library())
+        elif path == "/silence.m4a":
+            self.music_file("silence.m4a", SILENCE)
+        elif path == "/np/log":
+            self._json(200, {"ok": True, "log": list(LS["log"])})
+        elif path == "/np":
+            LS["seen"] = time.time()
+            self._json(200, {"ok": True, "np": np_read()})
         elif path.startswith("/jf/image/"):
             self.jf_image(path[len("/jf/image/"):])
         elif re.fullmatch(r"/jf/ph/\d{1,3}/[^/]{1,40}\.svg", path):
@@ -3273,11 +3430,13 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def music_file(self, name):
-        """A track for the TV app's <audio>: byte ranges (seeking), CORS so Web Audio may read it."""
-        if not re.fullmatch(r"(segw/[a-z]{2,3}-[A-Za-z0-9_-]{11,12}/s\d{4}\.wav|[A-Za-z0-9_.-]{1,80})", name) or name.startswith("."):
-            return self._json(404, {"ok": False, "msg": "not found"})
-        fpath = os.path.join(MUSIC_DIR, name)
+    def music_file(self, name, fpath=None):
+        """A track for the TV app's <audio>: byte ranges (seeking), CORS so Web Audio may read it. fpath: a fixed file
+        of our own (the lock screen's silent loop)."""
+        if fpath is None:
+            if not re.fullmatch(r"(segw/[a-z]{2,3}-[A-Za-z0-9_-]{11,12}/s\d{4}\.wav|[A-Za-z0-9_.-]{1,80})", name) or name.startswith("."):
+                return self._json(404, {"ok": False, "msg": "not found"})
+            fpath = os.path.join(MUSIC_DIR, name)
         if not os.path.isfile(fpath):
             return self._json(404, {"ok": False, "msg": "not found"})
         size = os.path.getsize(fpath)
@@ -3386,10 +3545,22 @@ class Handler(BaseHTTPRequestHandler):
         parts = path.strip("/").split("/")
         # anything a person asked for restarts the idle countdown. Not a person: the build checker, the Mac
         # helper's regular hello, and the preset dry runs the page fetches just by loading
-        if parts[0] not in ("gate", "media") and "dry=1" not in query:
+        if parts[0] not in ("gate", "media") and "dry=1" not in query and parts[:2] != ["np", "log"]:
             touch(f"POST {path} from {self.client_address[0]}")
         try:
-            if len(parts) == 2 and parts[0] == "sleep" and parts[1].isdigit() and int(parts[1]) <= 600:
+            if parts == ["np", "log"]:           # the lock-screen test: page events while the phone is locked
+                LS["seen"] = time.time()
+                try:
+                    ev = json.loads(raw.decode() or "{}")
+                except ValueError:
+                    ev = {}
+                ls_log(**{k: str(v)[:80] for k, v in ev.items() if k in ("what", "vis", "since_hidden_s", "standalone", "n", "why")})
+                ok, msg = True, "logged"
+            elif len(parts) == 2 and parts[0] == "np" and parts[1] in ("playpause", "play", "pause", "next", "prev", "fwd", "back", "stop"):
+                LS["seen"] = time.time()
+                ok, msg = np_action(parts[1])
+                ls_log(what="action " + parts[1], ok=ok, msg=str(msg)[:60], kind=NP.get("kind"))
+            elif len(parts) == 2 and parts[0] == "sleep" and parts[1].isdigit() and int(parts[1]) <= 600:
                 ok, msg = sleep_request(int(parts[1]))
             elif len(parts) == 2 and parts[0] == "adbreak" and parts[1].isdigit() and int(parts[1]) <= 900:
                 ok, msg = set_adbreak(int(parts[1]))
@@ -3545,6 +3716,8 @@ class QuietServer(ThreadingHTTPServer):
 if __name__ == "__main__":
     print(f"Remote on http://{BIND}:{PORT}  (TV {TV_IP})", flush=True)
     threading.Thread(target=monitor, daemon=True).start()
+    threading.Thread(target=np_loop, daemon=True).start()
+    threading.Thread(target=make_silence, daemon=True).start()
     threading.Thread(target=publisher, daemon=True).start()
     threading.Thread(target=power_guard, daemon=True).start()
     threading.Thread(target=cap_guard, daemon=True).start()

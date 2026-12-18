@@ -177,6 +177,27 @@ def now_playing(s):
             "paused": bool(ps.get("IsPaused")), "device": s.get("DeviceId")}
 
 
+def lockscreen_info():
+    """For the phone's lock screen: what the TV's Jellyfin plays, or None. Raises on network errors."""
+    s = tv_session()
+    np = (s or {}).get("NowPlayingItem")
+    if not np:
+        return None
+    ps = s.get("PlayState") or {}
+    img = np["Id"] if (np.get("ImageTags") or {}).get("Primary") else (np.get("SeriesId") or np.get("AlbumId") or np.get("ParentId"))
+    return {"kind": "jellyfin", "session": s.get("Id"), "item": np["Id"], "title": np.get("Name") or "",
+            "artist": np.get("SeriesName") or np.get("AlbumArtist") or ", ".join(np.get("Artists") or []) or "Jellyfin",
+            "album": np.get("SeasonName") or np.get("Album") or "", "art": f"/jf/image/{img}" if img else "",
+            "pos": round((ps.get("PositionTicks") or 0) / TICKS, 1), "dur": round((np.get("RunTimeTicks") or 0) / TICKS, 1),
+            "playing": not ps.get("IsPaused")}
+
+
+def remote(session, cmd, seek_to=None):
+    """PlayPause | Pause | Unpause | Stop | NextTrack | PreviousTrack | Seek (seek_to in seconds) on the TV's session."""
+    q = f"?seekPositionTicks={int(max(0, seek_to) * TICKS)}" if cmd == "Seek" else ""
+    api(f"/Sessions/{urllib.parse.quote(session)}/Playing/{cmd}{q}", body={}, timeout=10)
+
+
 RESUME = {"snap": None, "log": []}
 
 

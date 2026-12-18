@@ -110,12 +110,15 @@ Full list: docs/decisions.md.
 | Jellyfin music in Music mode | done: Jellyfin tab on the page (search, artists, albums, playlists, recent, favorites), queue kind jf, cover overlay small + large, play reports, all visualizers; first segment 0.6-3.5 s | tv_round_10, photos/jellyfin/r10_* |
 | Screen section (remote) | done: ambient row + music card, tiles from config.json "screen", ids from tv-app/scenes/manifest.json | tv_round_6, photos/screen |
 | Page layout (UI pass 3) | done: Remote first, foldable sections with live summaries, Arrange mode (phone: drag order; wide: Column / Spread / Grid), saved per browser; page reloads itself after a deploy | devlog 2026-12-18, photos/screen/ui3_* |
+| iPhone lock-screen controls + Shortcuts (round 11) | built and checked against the live server (all 7 buttons on Music mode, WebKit Media Session); 4 new shortcuts, every shortcut has its own icon; real-iPhone test and background survival time pending the owner | tv_round_11, docs/iphone.md |
 
 ## 7. Backlog (priority order)
 1. Phone reboot test (tools/reboot_check.py; owner power-cycles).
 2. Mac restart test (agent comes back by itself).
 3. Hold-button bug (one hold sent 1 press where repeat sent 6).
 4. Trackpad gestures and volume drag, tested by touch on the iPhone.
+4b. Lock-screen controls on the real iPhone (Safari and home-screen app): card, artwork, each button, survival time
+   from ~/tv/lockscreen.log. Then add the Shortcuts to Control Center and the lock-screen corners (docs/iphone.md).
 5. RETURN-hold exit of the TV app (untested).
 6a. AVS is closed (round 8: 26 presets) unless the owner asks. If he does: Roto Blitter, Simple, Colorfade (~70 more
    presets complete), then why several fast presets draw a white or flat screen. Rebuild: avs-file-decoder (Node)

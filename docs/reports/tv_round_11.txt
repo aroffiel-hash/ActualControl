@@ -1,0 +1,57 @@
+ActualControl - TV round 11: iPhone lock-screen controls and Shortcuts
+Date: 2026-12-18
+
+SUMMARY
+Built both routes. The server side and the page's Media Session are tested. The test on the real iPhone and the
+background survival time still need the owner (a page can't be driven on the iPhone from the Mac).
+
+A. LOCK-SCREEN CONTROLS (Media Session)
+Switch: remote page > Settings > "Lock-screen controls" (per browser; needs one tap after opening the page).
+How it works: the page loops /silence.m4a (10 s of silence, AAC, 5 KB), so iOS treats it as playing sound and
+shows the card. Metadata, play state and position come from the state stream's "np".
+What the card shows:
+  Music mode   -> track, artist, album, cover (Jellyfin /jf/image, YouTube thumbnail, placeholder); next/prev
+  Mac movie    -> file name, "Movie from the Mac"; -15 s / +15 s
+  Jellyfin app -> title, series or artist, cover; next/prev (Jellyfin remote commands)
+  Other app    -> app name; play/pause as KEY_PAUSE / KEY_PLAY, -15/+15 as KEY_REWIND / KEY_FF
+Buttons: POST /np/{playpause,play,pause,next,prev,fwd,back,stop}.
+
+Server test, Jellyfin album (Cro Magnon - Zapp!) in Music mode, TV muted:
+  action     result                       card data afterwards
+  pause      pause, unverified            playing False
+  playpause  play, unverified             playing True
+  fwd        seek                         pos 0 -> 15
+  back       seek                         pos 15 -> 0
+  next       playing Skre                 title Skre, new cover
+  prev       playing Sahib                title Sahib
+  stop       scene stopped                card shows Home screen
+  7/7 did the right thing.
+WebKit (iPhone-sized page against the live server): silent loop plays, metadata set ("Home screen" /
+"Samsung TV" / app icon), playbackState set, track buttons off for a non-music source.
+
+Not tested here: Mac movie and the Jellyfin app's own playback (nothing was playing); the real iPhone.
+
+Background survival: PENDING. To measure: turn the switch on in Safari, lock the phone with music playing on
+the TV, wait, unlock. Then the same in the home-screen app. The phone keeps the log in ~/tv/lockscreen.log
+(GET /np/log): "hidden", a "beat" every 30 s while the page runs, "visible", and iPhone event-stream
+open/close with how long each lasted. The survival time is the gap from "hidden" to the last beat.
+
+Known limits (docs/iphone.md): it takes over the iPhone's audio while on; iOS shows next/prev or +-15 s, not
+both; an app's play/pause alternates because the TV doesn't report pause; no scrubber seeking; the card
+freezes if iOS suspends the page.
+
+B. SHORTCUTS
+make_shortcuts.py now gives every shortcut its own icon and colour. The glyph numbers were checked against
+macOS's WorkflowGlyphs.ttf. New: "TV play⁄pause" (/np/playpause), "TV +15 s" (/np/fwd), "TV -15 s" (/np/back),
+"TV next" (/np/next). "TV mute" already existed (/toggle/mute), now with an icon. 17 signed shortcuts in
+shortcuts/. docs/iphone.md covers placing them in Control Center, in the two lock-screen corner buttons
+(iOS 18+), as lock-screen widgets where iOS offers them, and on the home screen.
+
+ISSUES
+- After the stop test, a jump back into Music failed once with "the TV app did not start". Not retried.
+- During the test the TV was found unmuted at volume 25 (it was muted at 23). Nothing on our side does that
+  here (cap guard off, the TV app never touches mute). Muted again at once; cause unknown.
+
+FILES
+server.py (np_read, np_action, /np, /np/<action>, /np/log, /silence.m4a, page switch + Media Session),
+jellyfin.py (lockscreen_info, remote), make_shortcuts.py, shortcuts/*.shortcut, docs/iphone.md.
