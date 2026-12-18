@@ -1507,6 +1507,8 @@ svg.ic{width:16px;height:16px;vertical-align:-3px;margin-right:4px;fill:none;str
 #keys.one button{font-size:13px;white-space:nowrap}
 #health{display:flex;align-items:center;flex-wrap:nowrap;gap:10px;font-size:11px;color:var(--dim);white-space:nowrap}
 #health>span{flex:none}#health #reach,#health #last{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+#arrbtn{flex:none;margin-left:auto;width:30px;height:30px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:none;color:var(--dim)}
+#arrbtn svg{display:block;width:22px;height:22px}#arrbtn.on{color:#3ddc84}
 #health .dot{width:7px;height:7px;box-shadow:none;margin-right:4px}
 #last{margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* sections (UI pass 3): fold to a one-line header, arrange by dragging the grip */
@@ -1702,7 +1704,7 @@ body.wide{max-width:none}body.wide #stat{max-width:calc(var(--n)*440px + (var(--
   <div class="row c3" id=navrow><button data-k=KEY_RETURN>Back</button><button data-k=KEY_ENTER>OK</button><button data-k=KEY_HOME>Home</button></div>
   <div class="row c4" id=movrow hidden><button id=mvb>&#8722;30s</button><button id=mvpp>Pause</button><button id=mvfw>+30s</button><button id=mvx class=off>Stop</button></div>
  </div>
- <div id=health><span><span class=dot id=h_srv></span>Server</span><span><span class=dot id=h_tv></span>TV</span><span><span class=dot id=h_mac></span>Mac</span><span id=reach></span><span id=last></span><button id=arrbtn class=mini>Arrange</button></div>
+ <div id=health><span><span class=dot id=h_srv></span>Server</span><span><span class=dot id=h_tv></span>TV</span><span><span class=dot id=h_mac></span>Mac</span><span id=reach></span><span id=last></span><button id=arrbtn aria-label="Arrange sections" title="Arrange sections"><svg viewBox="0 0 24 24" width=16 height=16 fill=none stroke=currentColor stroke-width=1.8 stroke-linecap=round stroke-linejoin=round aria-hidden=true><circle cx=12 cy=12 r=10 /><path d="m9.5 7.5 2.5-2.5 2.5 2.5M9.5 16.5l2.5 2.5 2.5-2.5M7.5 9.5 5 12l2.5 2.5M16.5 9.5 19 12l-2.5 2.5"/></svg></button></div>
 </div>
 
 <script>
@@ -1852,7 +1854,7 @@ function layout(){
   all('#laym button',b=>b.classList.toggle('on',b.dataset.m===m));$('laym').hidden=LC==='narrow';
   $('arrlbl').hidden=LC!=='narrow'}
 let rsz=null;addEventListener('resize',()=>{clearTimeout(rsz);rsz=setTimeout(()=>{if(lc()!==LC){L=ldLay();layout()}else if(ncols()!==NC)layout()},150)});
-function arrange(on){document.body.classList.toggle('arr',on);$('arrbar').hidden=!on;$('arrbtn').textContent=on?'Done':'Arrange';layout()}
+function arrange(on){document.body.classList.toggle('arr',on);$('arrbar').hidden=!on;$('arrbtn').classList.toggle('on',on);$('arrbtn').title=on?'Done arranging':'Arrange sections';layout()}
 window.arrange=arrange;window.layout=layout;
 $('arrbtn').onclick=()=>arrange(!document.body.classList.contains('arr'));$('arrdone').onclick=()=>arrange(false);
 $('arrset').onclick=()=>{arrange(true);scrollTo(0,0)};
@@ -2467,7 +2469,8 @@ def np_read():
             name = st.get("name") or "Movie"
             return {"kind": "movie", "title": name if st.get("cast") else re.sub(r"[._]+", " ", name).strip(), "artist": "Movie from the Mac",
                     "album": "", "art": "", "pos": st.get("pos") or 0, "dur": st.get("dur") or 0, "playing": st.get("state") != "PAUSED_PLAYBACK"}
-    if LAUNCHED["key"] == "jellyfin" and jellyfin.configured() and time.time() - LS["seen"] < 600:
+    # Jellyfin opened by hand (or by the physical remote) shows up as "no known app", so ask it then too
+    if (LAUNCHED["key"] == "jellyfin" or NOW["app_key"] in (None, "jellyfin")) and jellyfin.configured() and time.time() - LS["seen"] < 600:
         try:
             info = jellyfin.lockscreen_info()
             if info:
