@@ -109,6 +109,7 @@ Full list: docs/decisions.md.
 | Jellyfin (official Tizen app, built from source) | done: installed as AprZAARz4r.Jellyfin, tile, REST launch, idle-off and switch-back via "launched by us"; owner signed in; resume after a scene, menu routine or Music mode (exact position, playing again 22-25 s after the switch back) | tv_round_9, tv_round_10, docs/jellyfin.md, photos/jellyfin |
 | Jellyfin music in Music mode | done: Jellyfin tab on the page (search, artists, albums, playlists, recent, favorites), queue kind jf, cover overlay small + large, play reports, all visualizers; first segment 0.6-3.5 s | tv_round_10, photos/jellyfin/r10_* |
 | Screen section (remote) | done: ambient row + music card, tiles from config.json "screen", ids from tv-app/scenes/manifest.json | tv_round_6, photos/screen |
+| Page layout (UI pass 3) | done: Remote first, foldable sections with live summaries, Arrange mode (phone: drag order; wide: Column / Spread / Grid), saved per browser; page reloads itself after a deploy | devlog 2026-12-18, photos/screen/ui3_* |
 
 ## 7. Backlog (priority order)
 1. Phone reboot test (tools/reboot_check.py; owner power-cycles).

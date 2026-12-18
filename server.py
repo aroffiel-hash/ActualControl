@@ -263,7 +263,12 @@ def jf_restore():
 
 def apps():
     """key -> (label, app id), in the order the page shows them."""
-    return {a["key"]: (a["label"], a["id"]) for a in CONFIG["apps"]}
+    have = {a["key"]: (a["label"], a["id"]) for a in CONFIG["apps"]}
+    hidden = set(CONFIG.get("apps_hidden") or [])
+    for a in DEFAULT_APPS:          # a tile shipped later (apps.default.json) shows without editing config.json
+        if a.get("key") and a["key"] not in have and a["key"] not in hidden:
+            have[a["key"]] = (a["label"], a["id"])
+    return have
 
 
 def app_color(key):
@@ -1427,7 +1432,7 @@ input[type=range]{width:100%;height:34px;accent-color:var(--blue)}
 #volnum{font-size:54px;line-height:1;font-weight:700;letter-spacing:-1px;touch-action:none;cursor:ns-resize;padding:0 12px}
 svg.ic{width:16px;height:16px;vertical-align:-3px;margin-right:4px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .ib{width:46px;height:46px;border-radius:50%;padding:0;display:inline-flex;align-items:center;justify-content:center;flex:none;gap:8px}
-.ib svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ib svg{display:block;flex:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .ib.pw{background:var(--redbg);color:var(--red)}
 .ib.pw.go{background:var(--blue);color:#fff;width:auto;padding:0 18px;border-radius:23px;font-weight:600}
 .ib.pw:disabled{opacity:.7}
@@ -1464,8 +1469,8 @@ svg.ic{width:16px;height:16px;vertical-align:-3px;margin-right:4px;fill:none;str
 .vchip{flex:none;width:92px;display:flex;flex-direction:column;gap:4px;padding:4px 4px 6px;font-size:12px;border:2px solid transparent}
 .vchip img{border-radius:7px}.pchip{flex:none;padding:7px 12px;font-size:13px;border:2px solid transparent}
 .tile.now,.vchip.now,.pchip.now{border-color:var(--ok);box-shadow:0 0 16px #3ecf8e44}
-#scrline{font-weight:600}#scrd[open] #scrline{color:var(--ok)}
-#mu{border-top:1px solid #ffffff14;margin-top:12px;padding-top:6px}
+#scrline{font-weight:600;margin-bottom:2px}#scrline.on{color:var(--ok)}
+#mucard{border-top:1px solid #ffffff14;margin-top:12px;padding-top:6px}
 .plist{max-height:320px;overflow-y:auto;margin-top:4px;padding-right:2px}
 .prow{display:flex;align-items:center;gap:10px;width:100%;padding:6px;margin-top:6px;text-align:left;border:2px solid transparent;font-size:14px;font-weight:600}
 .prow img{width:96px;flex:none;aspect-ratio:16/9;object-fit:cover;border-radius:8px;background:#000}
@@ -1500,19 +1505,43 @@ svg.ic{width:16px;height:16px;vertical-align:-3px;margin-right:4px;fill:none;str
 #bar .row{margin-top:0;margin-bottom:6px}#bar button{padding:13px 0;font-weight:600}
 #keys.one{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-bottom:6px}#keys.one .row{display:contents}
 #keys.one button{font-size:13px;white-space:nowrap}
-#health{display:flex;align-items:center;flex-wrap:wrap;gap:10px;font-size:11px;color:var(--dim)}
+#health{display:flex;align-items:center;flex-wrap:nowrap;gap:10px;font-size:11px;color:var(--dim);white-space:nowrap}
+#health>span{flex:none}#health #reach,#health #last{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 #health .dot{width:7px;height:7px;box-shadow:none;margin-right:4px}
 #last{margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* sections (UI pass 3): fold to a one-line header, arrange by dragging the grip */
+.bh{display:flex;align-items:center;gap:8px;margin:14px 4px 0;min-height:22px;cursor:pointer;font-size:13px;color:#b4bdcf;letter-spacing:.2px}
+.bt{text-transform:uppercase;flex:none}
+.bs{display:none;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dim);text-align:right;letter-spacing:0}
+.chev{margin-left:auto;color:var(--dim)}.chev:after{content:"\\25B4"}.blk.fold .chev{margin-left:0}.blk.fold .chev:after{content:"\\25BE"}
+.blk.fold .bs{display:block}.blk.fold>.bb{display:none}
+.blk.fold>.bh{background:var(--card);border:1px solid #ffffff14;border-radius:14px;padding:11px 12px;margin:10px 0 0}
+.blk.fold .bt{color:var(--txt);font-weight:600}
+.grip{display:none;touch-action:none;cursor:grab;font-size:17px;line-height:1;color:var(--txt);padding:6px 8px;margin:-6px 0;border-radius:9px;background:var(--card2)}
+body.arr .grip{display:inline-block}body.arr .bb{opacity:.4;pointer-events:none}
+body.arr .blk{border:1px dashed #ffffff26;border-radius:18px;padding:0 6px 4px;margin-top:8px}
+body.arr .blk.fold>.bh{margin-top:6px}
+.blk.drag{position:fixed;z-index:40;margin:0;pointer-events:none;background:#0b0d12e6;box-shadow:0 18px 40px #000a;border-color:var(--ok)}
+.ph{border:2px dashed var(--ok);border-radius:18px;margin-top:8px;background:#3ecf8e12}
+#secs.cols{display:grid;grid-template-columns:repeat(var(--n),minmax(0,440px));column-gap:16px;justify-content:center;align-items:start}
+.col{min-width:0;min-height:80px}
+body.wide{max-width:none}body.wide #stat{max-width:calc(var(--n)*440px + (var(--n) - 1)*16px);margin-left:auto;margin-right:auto}
+#arrbar{display:flex;gap:8px;align-items:center;margin-bottom:6px}#arrbar .seg{flex:1;grid-template-columns:repeat(3,1fr)}
+#arrbar>button{padding:10px 18px;flex:none}#arrbar .lbl{font-size:12px;color:var(--dim);flex:1}
+#laym button.on{background:#ffffff1f;border-color:var(--ok)}
+.mini{padding:3px 10px;font-size:11px;border-radius:8px;flex:none}
+#kbd{display:none;font-size:11px;color:var(--dim);text-align:center;margin-bottom:6px}
+@media (min-width:700px){#kbd{display:block}}
 #toast{position:fixed;left:50%;bottom:calc(var(--bar,178px) + 8px);transform:translate(-50%,40px);opacity:0;width:max-content;max-width:90vw;
  background:#000e;border:1px solid #ffffff22;padding:10px 16px;border-radius:12px;transition:.2s;pointer-events:none}
 #toast.show{opacity:1;transform:translate(-50%,0)}#toast.err{border-color:#e5484d;color:#ffb3b6;pointer-events:auto}
 #toast.err:after{content:' Tap to dismiss.';color:var(--dim);font-size:12px}
 </style>
 
-<div class=card>
+<div class=card id=stat>
  <div class=top>
   <div><div class=pill><span id=dot class=dot></span><span id=pwr>connecting...</span></div></div>
-  <button class="ib pw" id=poff aria-label="Turn off"><svg class=pi viewBox="0 0 24 24"><!--ic:power--></svg><svg class=sp viewBox="0 0 24 24"><!--ic:spinner--></svg><span class=t>Turn on</span></button>
+  <button class="ib pw" id=poff aria-label="Turn off"><svg class=pi viewBox="0 -0.35 24 24"><!--ic:power--></svg><svg class=sp viewBox="0 0 24 24"><!--ic:spinner--></svg><span class=t>Turn on</span></button>
  </div>
  <div id=onbox>
   <div class=vrow>
@@ -1527,9 +1556,35 @@ svg.ic{width:16px;height:16px;vertical-align:-3px;margin-right:4px;fill:none;str
  </div>
 </div>
 
-<div class=sec>Apps</div>
-<div class="row c3 apps"><!--APPS-GRID--></div>
+<div id=secs>
+<section class=blk data-sec=remote><div class=bh role=button tabindex=0 aria-expanded=true><span class=grip aria-label="Drag to move" title="Drag to move">⠿</span><span class=bt>Remote</span><span class=bs></span><span class=chev></span></div>
+<div class=bb>
+<div class=card>
+ <div id=pad>Swipe: arrows (hold to repeat) &middot; Tap: OK<br>Two fingers: Back &middot; Long press: Home</div>
+ <div class=dpad>
+  <span></span><button data-k=KEY_UP data-r=1>&#9650;</button><span></span>
+  <button data-k=KEY_LEFT data-r=1>&#9664;</button><button class=blue data-k=KEY_ENTER>OK</button>
+  <button data-k=KEY_RIGHT data-r=1>&#9654;</button>
+  <span></span><button data-k=KEY_DOWN data-r=1>&#9660;</button><span></span>
+ </div>
+ <div class="row c3">
+  <button data-k=KEY_RETURN>Back</button><button data-k=KEY_HOME>Home</button><button data-k=KEY_MENU>Menu</button>
+  <button data-k=KEY_SOURCE>Source</button><button data-k=KEY_INFO>Info</button><button data-k=KEY_MUTE>Mute</button>
+ </div>
+ <div class="row c4">
+  <button data-k=KEY_REWIND>&#9194;</button><button data-k=KEY_PLAY>&#9654;</button>
+  <button data-k=KEY_PAUSE>&#9208;</button><button data-k=KEY_FF>&#9193;</button>
+ </div>
+</div>
+</div></section>
 
+<section class=blk data-sec=apps><div class=bh role=button tabindex=0 aria-expanded=true><span class=grip aria-label="Drag to move" title="Drag to move">⠿</span><span class=bt>Apps</span><span class=bs></span><span class=chev></span></div>
+<div class=bb>
+<div class="row c3 apps"><!--APPS-GRID--></div>
+</div></section>
+
+<section class=blk data-sec=presets><div class=bh role=button tabindex=0 aria-expanded=true><span class=grip aria-label="Drag to move" title="Drag to move">⠿</span><span class=bt>Presets</span><span class=bs></span><span class=chev></span></div>
+<div class=bb>
 <div class="card pre">
  <div class="row c3" style="margin-top:0">
   <button data-p="/preset/movie" data-n=movie><svg class=ic viewBox="0 0 24 24"><!--ic:movie--></svg>Movie<small></small><span class=chip>Active</span></button>
@@ -1541,8 +1596,10 @@ svg.ic{width:16px;height:16px;vertical-align:-3px;margin-right:4px;fill:none;str
   <button data-p="/preset/reset" data-n=reset><svg class=ic viewBox="0 0 24 24"><!--ic:refresh--></svg>Reset modes<small></small><span class=chip>Active</span></button>
  </div>
 </div>
+</div></section>
 
-<div class=sec>Movies on the Mac</div>
+<section class=blk data-sec=movies><div class=bh role=button tabindex=0 aria-expanded=true><span class=grip aria-label="Drag to move" title="Drag to move">⠿</span><span class=bt>Movies on the Mac</span><span class=bs></span><span class=chev></span></div>
+<div class=bb>
 <div class=card id=mv>
  <div id=mvnow hidden>
   <div class=title id=mvt style="margin-top:10px"></div>
@@ -1562,8 +1619,11 @@ svg.ic{width:16px;height:16px;vertical-align:-3px;margin-right:4px;fill:none;str
  </div>
  <div class=sub id=mvmsg></div>
 </div>
+</div></section>
 
 <!--SCREEN-->
+<section class=blk data-sec=timers><div class=bh role=button tabindex=0 aria-expanded=true><span class=grip aria-label="Drag to move" title="Drag to move">⠿</span><span class=bt>Timers</span><span class=bs></span><span class=chev></span></div>
+<div class=bb>
 <div class="card timers">
  <div class=tl><span>Sleep</span><span id=sl></span></div>
  <div class=seg>
@@ -1576,42 +1636,28 @@ svg.ic{width:16px;height:16px;vertical-align:-3px;margin-right:4px;fill:none;str
   <button data-p="/adbreak/120" data-d=120>2m</button><button data-p="/adbreak/0">End</button>
  </div>
 </div>
+</div></section>
 
-<div class=sec>Send to TV</div>
+<section class=blk data-sec=send><div class=bh role=button tabindex=0 aria-expanded=true><span class=grip aria-label="Drag to move" title="Drag to move">⠿</span><span class=bt>Send to TV</span><span class=bs></span><span class=chev></span></div>
+<div class=bb>
 <div class=card>
  <div class=line><input type=url id=yt placeholder="Paste a link"><button id=ytgo>Play</button></div>
  <div class=line><input type=text id=tx placeholder="Type into a TV search box"><button id=txgo>Send</button></div>
 </div>
-
 <div class=card>
 <!--SEARCH-->
  <details id=d_qr style="margin-top:10px"><summary>Add from another phone</summary>
   <div style="text-align:center"><!--QR--><div class=sub><!--QUEUE-URL--></div></div></details>
 </div>
+</div></section>
 
-<div class=sec>More</div>
+<section class=blk data-sec=more><div class=bh role=button tabindex=0 aria-expanded=true><span class=grip aria-label="Drag to move" title="Drag to move">⠿</span><span class=bt>More</span><span class=bs></span><span class=chev></span></div>
+<div class=bb>
 <div class=card><details id=d_modes><summary>Picture mode</summary>
  <div class="row c5">
   <button data-p="/picture/dynamic">Dynamic</button><button data-p="/picture/standard">Standard</button>
   <button data-p="/picture/natural">Natural</button><button data-p="/picture/movie">Movie</button>
   <button data-p="/picture/filmmaker">Filmmaker</button>
- </div>
-</details></div>
-<div class=card><details id=d_remote><summary>Remote</summary>
- <div id=pad>Swipe: arrows (hold to repeat) &middot; Tap: OK<br>Two fingers: Back &middot; Long press: Home</div>
- <div class=dpad>
-  <span></span><button data-k=KEY_UP data-r=1>&#9650;</button><span></span>
-  <button data-k=KEY_LEFT data-r=1>&#9664;</button><button class=blue data-k=KEY_ENTER>OK</button>
-  <button data-k=KEY_RIGHT data-r=1>&#9654;</button>
-  <span></span><button data-k=KEY_DOWN data-r=1>&#9660;</button><span></span>
- </div>
- <div class="row c3">
-  <button data-k=KEY_RETURN>Back</button><button data-k=KEY_HOME>Home</button><button data-k=KEY_MENU>Menu</button>
-  <button data-k=KEY_SOURCE>Source</button><button data-k=KEY_INFO>Info</button><button data-k=KEY_MUTE>Mute</button>
- </div>
- <div class="row c4">
-  <button data-k=KEY_REWIND>&#9194;</button><button data-k=KEY_PLAY>&#9654;</button>
-  <button data-k=KEY_PAUSE>&#9208;</button><button data-k=KEY_FF>&#9193;</button>
  </div>
 </details></div>
 <div class=card><details id=d_lim><summary>Volume limits &amp; schedule</summary>
@@ -1637,16 +1683,23 @@ svg.ic{width:16px;height:16px;vertical-align:-3px;margin-right:4px;fill:none;str
  <label class=sw><span>Every installed app is in the list (needed for the line above)</span><input type=checkbox id=i_all></label>
  <label class=sw><span>Warn first: volume dips 3 minutes before</span><input type=checkbox id=i_warn></label>
  <div class=sub>Never while a movie is playing. Keys on the TV's own remote are not seen.</div>
+ <div class=sec>Page layout (this browser only)</div>
+ <div class="row c2"><button id=arrset>Arrange sections</button><button id=layreset>Reset layout</button></div>
 </details></div>
+</div></section>
+
+</div>
 
 <div id=toast></div>
 <div id=bar>
+ <div id=arrbar hidden><span class=lbl id=arrlbl>Drag the ⠿ handles</span><div class=seg id=laym><button data-m=column>Column</button><button data-m=spread>Spread</button><button data-m=grid>Grid</button></div><button id=arrdone class=blue>Done</button></div>
+ <div id=kbd>Keyboard: ← ↑ ↓ → move · Enter OK · Esc Back · − / + volume · M mute</div>
  <div id=keys class=one>
   <div class="row c3"><button data-k=KEY_VOLDOWN data-r=1>VOL &minus;</button><button data-k=KEY_MUTE>Mute</button><button data-k=KEY_VOLUP data-r=1>VOL +</button></div>
   <div class="row c3" id=navrow><button data-k=KEY_RETURN>Back</button><button data-k=KEY_ENTER>OK</button><button data-k=KEY_HOME>Home</button></div>
   <div class="row c4" id=movrow hidden><button id=mvb>&#8722;30s</button><button id=mvpp>Pause</button><button id=mvfw>+30s</button><button id=mvx class=off>Stop</button></div>
  </div>
- <div id=health><span><span class=dot id=h_srv></span>Server</span><span><span class=dot id=h_tv></span>TV</span><span><span class=dot id=h_mac></span>Mac</span><span id=reach></span><span id=last></span></div>
+ <div id=health><span><span class=dot id=h_srv></span>Server</span><span><span class=dot id=h_tv></span>TV</span><span><span class=dot id=h_mac></span>Mac</span><span id=reach></span><span id=last></span><button id=arrbtn class=mini>Arrange</button></div>
 </div>
 
 <script>
@@ -1680,7 +1733,6 @@ all('button[data-p],button[data-k],button[data-a]',b=>{
   const url=b.dataset.p||(b.dataset.k?'/key/'+b.dataset.k:'/app/'+b.dataset.a);
   if(!b.dataset.k){  // presets, apps, power...: act on tap release, never on the start of a scroll
     b.addEventListener('click',e=>{e.preventDefault();
-      if(url==='/power/off'&&!confirm('Turn the TV off?'))return;
       if(url==='/preset/goodnight'&&!confirm('Lower volume and turn the TV off?'))return;
       const tvTimer=/^[/]sleep[/](30|60|0)$/.test(url)&&!playing;      // the TV's own timer is set through its menu too
       if(tvPower==='on'&&((changesSound(b)&&(playing||lastApp))||(tvTimer&&lastApp)))say("Pauses what\u2019s playing for ~10 s",false,10000);
@@ -1752,8 +1804,79 @@ function show(j){
   all('[data-s]',b=>{b.classList.toggle('on',Number(b.dataset.s)===j.sleep_set);
     b.querySelector('small').textContent=j.sleep_tv&&b.dataset.s!=='90'?'TV timer':'server'});
   all('[data-d]',b=>b.classList.toggle('on',!!j.ad_left&&Number(b.dataset.d)===j.ad_set));
+  setSum('apps',on?(j.app?'Now on: '+j.app:'Home screen'):wk?'Waking…':'TV '+(j.power==='standby'?'off':j.power||'…'));
+  setSum('presets',j.preset?'Last: '+j.preset[0].toUpperCase()+j.preset.slice(1)+(j.preset_sound?' · sound '+(SNDW[j.preset_sound]||j.preset_sound):''):'—');
+  const tm=[];if(j.sleep_left)tm.push('Sleep '+clockOf(j.sleep_left));else if(j.sleep_set)tm.push('Sleep '+j.sleep_set+' min (TV timer)');
+  if(j.ad_left)tm.push('Ad mute '+clockOf(j.ad_left));setSum('timers',tm.join(' · '));
+  if(j.page_v&&j.page_v!==PAGE_V)newVersion();
 }
 all('details[id]',d=>{d.open=localStorage.getItem(d.id)==='1';d.addEventListener('toggle',()=>localStorage.setItem(d.id,d.open?'1':'0'))});
+// ---------------- sections: fold, summaries, arrange (UI pass 3) ----------------
+const PAGE_V='/*PAGE-V*/';
+const SNDW={standard:'Estándar',adaptive:'Adaptable',amplify:'Amplificar'};
+const SECS={};all('#secs .blk',b=>SECS[b.dataset.sec]=b);
+const DEFAULT_ORDER=Object.keys(SECS);
+function setFold(k,f,keep){const b=SECS[k];if(!b)return;b.classList.toggle('fold',f);b.querySelector('.bh').setAttribute('aria-expanded',String(!f));
+  if(keep)localStorage.setItem('fold_'+k,f?'1':'0')}
+function setSum(k,t){const b=SECS[k];if(b)b.querySelector('.bs').textContent=t||'—'}
+Object.keys(SECS).forEach(k=>{setFold(k,localStorage.getItem('fold_'+k)==='1');const h=SECS[k].querySelector('.bh');
+  h.addEventListener('click',e=>{if(e.target.closest('.grip'))return;setFold(k,!SECS[k].classList.contains('fold'),true)});
+  h.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();h.click()}})});
+setSum('remote','Remote');setSum('more','Picture mode · Limits · Settings');
+// a newer server than this page (deploy): reload once nobody is touching it (an iPhone home-screen page never reloads by itself)
+let touchedAt=Date.now(),reloadWanted=false;addEventListener('pointerdown',()=>touchedAt=Date.now(),true);
+function newVersion(){if(reloadWanted)return;reloadWanted=true;
+  const tryIt=()=>{if(document.hidden||(Date.now()-touchedAt>20000&&!document.body.classList.contains('arr')&&!document.activeElement.matches('input,select,textarea')))location.reload();else setTimeout(tryIt,5000)};tryIt()}
+// layout: order, columns and snap mode per screen class, in this browser only
+const lc=()=>innerWidth>=700?'wide':'narrow';
+const ldLay=()=>{try{return JSON.parse(localStorage.getItem('lay_'+lc()))||{}}catch(e){return {}}};
+let L=ldLay(),LC=lc(),NC=0;
+const saveLay=()=>localStorage.setItem('lay_'+LC,JSON.stringify(L));
+const lmode=()=>LC==='narrow'?'column':(L.mode||'spread');
+const ncols=()=>lmode()==='column'?1:Math.max(1,Math.min(3,Math.floor((innerWidth-24+16)/(440+16))));
+const ordered=()=>{const o=(L.order||[]).filter(k=>SECS[k]);return o.concat(DEFAULT_ORDER.filter(k=>!o.includes(k)))};
+function spreadSplit(keys,n){       // contiguous runs, columns of about equal height: the order reads down then across
+  const h=keys.map(k=>SECS[k].offsetHeight||120),tot=h.reduce((a,b)=>a+b,0),out=[];let c=0,acc=0;
+  keys.forEach((k,i)=>{if(c<n-1&&acc>0&&acc+h[i]/2>tot*(c+1)/n)c++;out.push(c);acc+=h[i]});return out}
+function layout(){
+  LC=lc();const n=ncols(),m=lmode(),keys=ordered(),box=$('secs');NC=n;
+  let at=n===1?keys.map(()=>0):m==='grid'&&L.cols?keys.map(k=>Math.min(n-1,L.cols[k]??0)):spreadSplit(keys,n);
+  if(m==='grid'&&n>1&&!L.cols){L.cols={};keys.forEach((k,i)=>L.cols[k]=at[i]);saveLay()}
+  document.body.classList.toggle('wide',n>1);document.body.style.setProperty('--n',n);box.classList.toggle('cols',n>1);
+  box.textContent='';const cols=[];for(let i=0;i<n;i++){const c=document.createElement('div');c.className='col';box.append(c);cols.push(c)}
+  keys.forEach((k,i)=>cols[at[i]].append(SECS[k]));
+  all('#laym button',b=>b.classList.toggle('on',b.dataset.m===m));$('laym').hidden=LC==='narrow';
+  $('arrlbl').hidden=LC!=='narrow'}
+let rsz=null;addEventListener('resize',()=>{clearTimeout(rsz);rsz=setTimeout(()=>{if(lc()!==LC){L=ldLay();layout()}else if(ncols()!==NC)layout()},150)});
+function arrange(on){document.body.classList.toggle('arr',on);$('arrbar').hidden=!on;$('arrbtn').textContent=on?'Done':'Arrange';layout()}
+window.arrange=arrange;window.layout=layout;
+$('arrbtn').onclick=()=>arrange(!document.body.classList.contains('arr'));$('arrdone').onclick=()=>arrange(false);
+$('arrset').onclick=()=>{arrange(true);scrollTo(0,0)};
+$('layreset').onclick=()=>{['lay_narrow','lay_wide'].forEach(k=>localStorage.removeItem(k));Object.keys(SECS).forEach(k=>localStorage.removeItem('fold_'+k));
+  L={};Object.keys(SECS).forEach(k=>setFold(k,false));layout();say('Layout reset',false)};
+all('#laym button',b=>b.onclick=()=>{const was=lmode(),next=b.dataset.m;
+  if(next==='grid'&&was!=='grid'){L.cols=null;if(NC>1){L.cols={};document.querySelectorAll('#secs .col').forEach((c,ci)=>c.querySelectorAll(':scope>.blk').forEach(x=>L.cols[x.dataset.sec]=ci))}}
+  L.mode=next;saveLay();layout()});
+// drag a section by its grip: it snaps to the nearest column and under the section above the finger
+let DR=null;
+all('#secs .grip',g=>g.addEventListener('pointerdown',e=>{if(!document.body.classList.contains('arr'))return;
+  e.preventDefault();e.stopPropagation();const b=g.closest('.blk'),r=b.getBoundingClientRect();
+  const ph=document.createElement('div');ph.className='ph';ph.style.height=r.height+'px';b.after(ph);
+  b.classList.add('drag');Object.assign(b.style,{width:r.width+'px',left:r.left+'px',top:r.top+'px'});
+  DR={b,ph,dx:e.clientX-r.left,dy:e.clientY-r.top};try{g.setPointerCapture(e.pointerId)}catch(x){}
+  navigator.vibrate&&navigator.vibrate(10)}));
+addEventListener('pointermove',e=>{if(!DR)return;e.preventDefault();
+  DR.b.style.left=(e.clientX-DR.dx)+'px';DR.b.style.top=(e.clientY-DR.dy)+'px';
+  let col=null,best=1e9;document.querySelectorAll('#secs .col').forEach(c=>{const r=c.getBoundingClientRect(),d=Math.abs(e.clientX-(r.left+r.width/2));if(d<best){best=d;col=c}});
+  if(!col)return;let before=null;
+  for(const x of col.querySelectorAll(':scope>.blk')){if(x===DR.b)continue;const r=x.getBoundingClientRect();if(e.clientY<r.top+r.height/2){before=x;break}}
+  if(before){if(DR.ph.nextSibling!==before)before.before(DR.ph)}else if(col.lastChild!==DR.ph)col.append(DR.ph);
+  const lim=innerHeight-$('bar').offsetHeight-50;if(e.clientY<70)scrollBy(0,-14);else if(e.clientY>lim)scrollBy(0,14)},{passive:false});
+const drop=()=>{if(!DR)return;const {b,ph}=DR;DR=null;ph.replaceWith(b);b.classList.remove('drag');b.style.width=b.style.left=b.style.top='';
+  const order=[],cols={};document.querySelectorAll('#secs .col').forEach((c,ci)=>c.querySelectorAll(':scope>.blk').forEach(x=>{order.push(x.dataset.sec);cols[x.dataset.sec]=ci}));
+  L.order=order;if(lmode()==='grid')L.cols=cols;saveLay();layout()};
+addEventListener('pointerup',drop);addEventListener('pointercancel',drop);
+layout();
 let live=false;
 if(window.EventSource){const es=new EventSource('/events');
   es.onmessage=e=>{live=true;show(JSON.parse(e.data))};es.onerror=()=>{live=false;offline()}}
@@ -1761,7 +1884,7 @@ setInterval(()=>{if(!live)poll()},2500);poll();
 gd.onchange=async()=>{await send('/guard/'+(gd.checked?'on':'off'),true);poll()};
 mu.onclick=async()=>{await send('/mute/'+(mu.classList.contains('on')?'off':'on'),true);poll()};
 $('poff').onclick=()=>{navigator.vibrate&&navigator.vibrate(12);
-  if(tvPower==='on'){if(confirm('Turn the TV off?'))send('/power/off',false)}else send('/power/on',false)};
+  send(tvPower==='on'?'/power/off':'/power/on',false)};
 vol.oninput=()=>{dragging=true;$('volnum').textContent=vol.value};
 vol.onchange=async()=>{await send('/volume/'+vol.value,true);dragging=false;poll()};
 // drag the big number up or down
@@ -1774,7 +1897,7 @@ vol.onchange=async()=>{await send('/volume/'+vol.value,true);dragging=false;poll
 })();
 const km={ArrowUp:'KEY_UP',ArrowDown:'KEY_DOWN',ArrowLeft:'KEY_LEFT',ArrowRight:'KEY_RIGHT',
  Enter:'KEY_ENTER',Escape:'KEY_RETURN','-':'KEY_VOLDOWN','=':'KEY_VOLUP','+':'KEY_VOLUP',m:'KEY_MUTE'};
-addEventListener('keydown',e=>{if(e.target.matches('input,select'))return;const k=km[e.key];if(k){e.preventDefault();send('/key/'+k,true)}});
+addEventListener('keydown',e=>{if(e.target.matches('input,select,textarea')||e.target.closest('.bh'))return;const k=km[e.key];if(k){e.preventDefault();send('/key/'+k,true)}});
 async function post(url,body){
   const t0=Date.now();
   try{const j=await (await fetch(url,{method:'POST',body})).json();did(url,Date.now()-t0,j.ok);
@@ -1809,8 +1932,8 @@ $('i_amb').onchange=()=>save({ambient_off_minutes:Math.round(Number($('i_amb').v
 if($('scr')){
   let sfront=null;
   window.spoll=async()=>{if(document.hidden)return;try{const j=await (await fetch('/screen/state')).json();
-    $('scrline').textContent=j.line;
-    if(j.front!==sfront){sfront=j.front;$('scrd').open=j.front}
+    $('scrline').textContent=j.line;$('scrline').classList.toggle('on',!!j.front);setSum('screen',j.line.replace(/^Screen:\\s*/,''));
+    if(j.front!==sfront){sfront=j.front;setFold('screen',!j.front)}
     all('#amb .tile',b=>b.classList.toggle('now',j.front&&b.dataset.amb===j.scene));
     if(document.activeElement!==$('ambb'))$('ambb').value=j.bright;
     if(document.activeElement!==$('ambrot'))$('ambrot').value=String(j.rotate)}catch(e){}};
@@ -1872,6 +1995,7 @@ $('mvmore').onclick=()=>{mvOpen=!mvOpen;applyPick()};
 function mvShare(ok,msg){
   mvOk=ok;applyPick();
   $('mvmsg').textContent=ok?msg:'Mac not sharing. Is it awake? Run Restart Movie Sharing on it.';
+  if(!playing)setSum('movies',ok?'Nothing playing':'Mac not sharing');
 }
 const leftText=s=>s>=3600?Math.floor(s/3600)+'h '+String(Math.floor(s%3600/60)).padStart(2,'0')+'m left':Math.max(1,Math.round(s/60))+'m left';
 function drawContinue(){   // one line: title · quality · subtitles · time left, and a button
@@ -1910,10 +2034,10 @@ async function mvLoad(){
 async function mvPoll(){
   try{const j=await (await fetch('/movie/status')).json();mvSt=j;playing=!!j.playing;
     $('mvnow').hidden=!playing;$('mvcont').hidden=playing||!mvOk;applyPick();$('mvnext').hidden=!(playing&&j.next);$('mvsubline').hidden=!(playing&&j.sub_pending);$('mvsubgo').hidden=!j.sub_ready;$('mvsubtext').textContent=j.sub_ready?'':'Subtitles after conversion'+(j.convert_pct?' ('+j.convert_pct+'%)':'');$('mvhead').hidden=$('mvstart').hidden=playing;$('movrow').hidden=!playing;$('navrow').hidden=playing;$('keys').classList.toggle('one',!playing);
-    if(!playing){$('mvs').parentNode.hidden=false;return}
+    if(!playing){$('mvs').parentNode.hidden=false;setSum('movies',mvOk?'Nothing playing':'Mac not sharing');return}
     if(j.next)$('mvnexttext').textContent='Next: '+j.next.label+' in '+j.next.in+' s';
     const left=Math.max(0,j.dur-j.pos),end=new Date(Date.now()+left*1000);
-    $('mvt').textContent=j.cast?j.name:scene(j.name).title;
+    $('mvt').textContent=j.cast?j.name:scene(j.name).title;setSum('movies',$('mvt').textContent+(j.dur?' · '+leftText(left):''));
     $('mvtime').textContent=!j.dur?hms(j.pos):hms(j.pos)+' / '+hms(j.dur)+' · '+hms(left)+' left · ends at '+String(end.getHours()).padStart(2,'0')+':'+String(end.getMinutes()).padStart(2,'0');
     $('mvs').parentNode.hidden=!!j.cast;$('mvpos').hidden=!j.dur;
     $('mvb').disabled=$('mvfw').disabled=!j.dur;   // a cast still being prepared cannot seek
@@ -1977,6 +2101,7 @@ $('ysgo').onclick=search;$('ys').onkeydown=e=>{if(e.key==='Enter')search()};
 let queueSeen='';
 async function loadQueue(){
   try{const j=await (await fetch('/queue/list')).json(),now=JSON.stringify(j.queue);
+    if(window.setSum)setSum('send',j.queue.length?'Queue: '+j.queue.length:'—');
     if(now===queueSeen)return;queueSeen=now;const box=$('yq');box.textContent='';
     if(!j.queue.length)return;
     const head=document.createElement('div');head.className='line';const s=document.createElement('span');s.textContent='Queue ('+j.queue.length+')';
@@ -1990,7 +2115,7 @@ setInterval(loadQueue,5000);loadQueue();
 
 # Ambient tiles on the remote: only the scenes the owner picked from the Phase 6b photos (round 6: Ink, Lava lamp, Stars;
 # Interference and Trails join if their re-tests pass, Fluid only if the owner likes its photo).
-MUSIC_HTML = """<div id=mu>
+MUSIC_HTML = """<div id=mucard>
  <div class=sub>Music</div>
  <div class="seg msrc" id=msrc style="grid-template-columns:repeat(3,1fr);margin-top:8px"><button data-src=yt class=on>YouTube</button><button data-src=local>Local</button><button data-src=jf>Jellyfin</button></div>
  <div id=msyt><div class=line><input type=search id=mus placeholder="YouTube link or search" enterkeyhint=go aria-label="YouTube link or search"><button id=musgo>Go</button></div>
@@ -2020,7 +2145,7 @@ MUSIC_HTML = """<div id=mu>
 """
 
 MUSIC_JS = r"""
-if($('mu')){
+if($('mucard')){
 const mclock=s=>{s=Math.max(0,Math.floor(s||0));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
 const mcmd=async o=>{try{const j=await (await fetch('/music/cmd',{method:'POST',body:JSON.stringify(o)})).json();if(!j.ok||o.op==='add'||o.op==='jump')say(j.msg,!j.ok,2500);if(j.music)mshow(j.music);return j}catch(e){say('Server offline',true)}};
 let mst=null,mseeking=false,mpre='';
@@ -2159,11 +2284,14 @@ def screen_section():
     chips = "".join(f'<button class=vchip data-vis="{html.escape(x["vis"])}">{img(x.get("thumb", x["vis"]))}<span>{html.escape(x["name"])}</span></button>'
                     for x in t["visualizers"])
     rot = "".join(f"<option value={m}>{'never' if not m else f'{m} min'}</option>" for m in (0, 10, 20, 30, 60))
-    return ('<div class=sec>Screen</div>\n<div class=card id=scr><details id=scrd><summary><span id=scrline>Screen</span></summary>\n'
+    return ('<section class=blk data-sec=screen><div class=bh role=button tabindex=0 aria-expanded=true>'
+            '<span class=grip aria-label="Drag to move" title="Drag to move">⠿</span><span class=bt>Screen</span>'
+            '<span class=bs></span><span class=chev></span></div>\n<div class=bb>\n'
+            '<div class=card id=scr><div id=scrline>Screen</div>\n'
             f' <div class=tiles id=amb>{amb}</div>\n'
             ' <div class=line><span>Brightness</span><input type=range id=ambb min=10 max=100 step=5 value=100 aria-label="Screen brightness"></div>\n'
             f' <div class=line><span>Rotate scenes</span><select id=ambrot aria-label="Rotate scenes every">{rot}</select></div>\n'
-            + MUSIC_HTML.replace("<!--VCHIPS-->", chips) + '</details></div>\n')
+            + MUSIC_HTML.replace("<!--VCHIPS-->", chips) + '</div></div></section>\n')
 
 
 def render_page():
@@ -2178,6 +2306,7 @@ def render_page():
                        ("<!--SEARCH-->", SEARCH_HTML), ("<!--QR-->", QR_SVG), ("<!--QUEUE-URL-->", QUEUE_URL), ("/*SEARCH-JS*/", SEARCH_JS + MUSIC_JS),
                        ("<!--SCREEN-->", screen_section())):
         page = page.replace(mark, text)
+    page = page.replace("/*PAGE-V*/", VERSION["server"])
     return re.sub(r"<!--ic:([a-z-]+)-->", lambda m: ICONS[m[1]], page)
 
 
@@ -2244,7 +2373,7 @@ def state_payload():
     base = {"power": power, "waking": WAKE["active"], "guard": GUARD["on"], "sleep_left": _left("sleep"), "ad_left": _left("ad")}
     base.update(cap_now=cap_now(), night=cap_now() < CONFIG["cap"], mac=time.time() - movie_ctl.HOST["seen"] <= 70,
                 reach=time.strftime("%d/%m %H:%M", time.localtime(REACH["since"])), reach_gap=REACH["gap"],
-                preset=LAST["preset"], sleep_set=LAST["sleep"] if time.time() < LAST["sleep_until"] else 0, ad_set=LAST["ad"])
+                preset=LAST["preset"], preset_sound=PRESETS.get(LAST["preset"] or "", {}).get("sound"), page_v=VERSION["server"], sleep_set=LAST["sleep"] if time.time() < LAST["sleep_until"] else 0, ad_set=LAST["ad"])
     if power != "on":  # skip UPnP while the TV is off/standby
         return {"ok": False, "msg": "tv not on", **base}
     ok, st = seen_state()
@@ -3012,6 +3141,7 @@ class Handler(BaseHTTPRequestHandler):
             body = (render_page() if path == "/" else render_queue_page()).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")      # the page carries the server version; always the current one
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)

@@ -7,6 +7,7 @@ let url = URL(string: a[1])!, out = a[2], w = Double(a[3])!, h = Double(a[4])!, 
 let sel = a.count > 6 ? a[6] : ""
 let click = a.count > 7 ? a[7] : ""
 let settle = a.count > 8 ? Double(a[8])! : 2.5
+let setup = ProcessInfo.processInfo.environment["PAGESHOT_JS"] ?? ""   // runs first (e.g. set a layout), before the click
 let app = NSApplication.shared
 let cfg = WKWebViewConfiguration()
 let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: w, height: h), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -16,6 +17,7 @@ win.contentView = web
 win.orderBack(nil)
 web.load(URLRequest(url: url))
 DispatchQueue.main.asyncAfter(deadline: .now() + secs) {
+    if !setup.isEmpty { web.evaluateJavaScript(setup) { _, e in if let e = e { print("setup error:", e) } } }
     if !click.isEmpty { web.evaluateJavaScript("document.querySelector('\(click)').click()") { _, _ in } }
     let js = sel.isEmpty ? "0" : "(function(){var e=document.querySelector('\(sel)');var p=e.previousElementSibling;(p||e).scrollIntoView({block:'start'});return 1})()"
     web.evaluateJavaScript(js) { _, _ in
