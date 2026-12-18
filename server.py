@@ -2478,7 +2478,9 @@ def np_read():
         except Exception:
             pass
     on = seen_power() == "on"
-    return {"kind": "app" if on else "none", "title": (NOW["app"] or "Home screen") if on else "TV off", "artist": "Samsung TV",
+    # the TV never says whether an app is paused: say so on the card, the buttons alternate KEY_PAUSE / KEY_PLAY
+    return {"kind": "app" if on else "none", "title": (NOW["app"] or "Home screen") if on else "TV off",
+            "artist": "Samsung TV · pause not reported" if on and NOW["app_key"] else "Samsung TV",
             "album": "", "art": "", "pos": 0, "dur": 0, "playing": on and bool(NOW["app_key"]) and not LS["app_paused"]}
 
 
