@@ -192,6 +192,49 @@ def lockscreen_info():
             "playing": not ps.get("IsPaused")}
 
 
+LANGS = {"eng": "English", "spa": "Spanish", "fre": "French", "fra": "French", "ger": "German", "deu": "German", "ita": "Italian",
+         "por": "Portuguese", "jpn": "Japanese", "kor": "Korean", "chi": "Chinese", "zho": "Chinese", "rus": "Russian"}
+
+
+def _sub_label(st):
+    lang = st.get("Language") or ""
+    name = LANGS.get(lang.lower(), lang.capitalize() if lang else "")
+    title = (st.get("Title") or "").strip()
+    bits = [name or title or f"Track {st['Index']}"]
+    if title and name and title.lower() != name.lower():
+        bits.append(title)
+    if st.get("IsForced"):
+        bits.append("forced")
+    if st.get("IsHearingImpaired"):
+        bits.append("SDH")
+    if st.get("IsExternal"):
+        bits.append("file")
+    return " · ".join(bits)
+
+
+def subtitles():
+    """Subtitle tracks of what the TV's Jellyfin plays now: {session, item, title, current, tracks}, or None.
+    current is the selected track's index, -1 for off."""
+    s = tv_session()
+    np = (s or {}).get("NowPlayingItem")
+    if not np:
+        return None
+    ps = s.get("PlayState") or {}
+    it = api(f"/Users/{uid()}/Items/{np['Id']}", timeout=10)
+    srcs = it.get("MediaSources") or [{}]
+    src = next((x for x in srcs if x.get("Id") == ps.get("MediaSourceId")), srcs[0])
+    tracks = [{"index": st["Index"], "label": _sub_label(st)} for st in src.get("MediaStreams") or [] if st.get("Type") == "Subtitle"]
+    cur = ps.get("SubtitleStreamIndex")
+    return {"session": s["Id"], "item": np["Id"], "title": np.get("Name") or "", "tracks": tracks,
+            "current": -1 if cur is None else cur}
+
+
+def set_subtitle(session, index):
+    """Switch the TV's subtitle track; -1 turns them off. The TV app takes it as a remote command."""
+    api(f"/Sessions/{urllib.parse.quote(session)}/Command", body={"Name": "SetSubtitleStreamIndex", "Arguments": {"Index": str(index)}},
+        timeout=10)
+
+
 def remote(session, cmd, seek_to=None):
     """PlayPause | Pause | Unpause | Stop | NextTrack | PreviousTrack | Seek (seek_to in seconds) on the TV's session."""
     q = f"?seekPositionTicks={int(max(0, seek_to) * TICKS)}" if cmd == "Seek" else ""

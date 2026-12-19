@@ -1583,6 +1583,7 @@ body.wide{max-width:none}body.wide #stat{max-width:calc(var(--n)*440px + (var(--
 <section class=blk data-sec=apps><div class=bh role=button tabindex=0 aria-expanded=true><span class=grip aria-label="Drag to move" title="Drag to move">⠿</span><span class=bt>Apps</span><span class=bs></span><span class=chev></span></div>
 <div class=bb>
 <div class="row c3 apps"><!--APPS-GRID--></div>
+<div id=jfsubrow class=row hidden><select id=jfsub aria-label="Jellyfin subtitles"></select></div>
 </div></section>
 
 <section class=blk data-sec=presets><div class=bh role=button tabindex=0 aria-expanded=true><span class=grip aria-label="Drag to move" title="Drag to move">⠿</span><span class=bt>Presets</span><span class=bs></span><span class=chev></span></div>
@@ -1815,7 +1816,24 @@ function show(j){
   if(j.ad_left)tm.push('Ad mute '+clockOf(j.ad_left));setSum('timers',tm.join(' · '));
   if(j.page_v&&j.page_v!==PAGE_V)newVersion();
   if(j.np&&lsOn())lsUpdate(j.np);
+  jfSubCheck(j.np);
 }
+// Jellyfin subtitles: shown under the app grid while the TV's Jellyfin plays something
+let jfSubItem=null;
+function jfSubCheck(np){
+  const key=np&&np.kind==='jellyfin'?np.title:null;
+  if(!key){$('jfsubrow').hidden=true;jfSubItem=null;return}
+  if(key===jfSubItem)return;jfSubItem=key;jfSubLoad();
+}
+function jfSubLoad(){
+  fetch('/jf/subs').then(r=>r.json()).then(j=>{const sel=$('jfsub');sel.textContent='';
+    if(!j.ok){$('jfsubrow').hidden=true;return}
+    sel.add(new Option('Subtitles: off','-1'));
+    j.tracks.forEach(t=>sel.add(new Option('Subtitles: '+t.label,String(t.index))));
+    sel.value=String(j.current);$('jfsubrow').hidden=false}).catch(()=>{});
+}
+$('jfsub').onchange=e=>{const v=e.target.value;e.target.disabled=true;
+  post('/jf/subs/'+v).finally(()=>{e.target.disabled=false;jfSubLoad()})};
 all('details[id]',d=>{d.open=localStorage.getItem(d.id)==='1';d.addEventListener('toggle',()=>localStorage.setItem(d.id,d.open?'1':'0'))});
 // ---------------- sections: fold, summaries, arrange (UI pass 3) ----------------
 const PAGE_V='/*PAGE-V*/';
@@ -2514,6 +2532,38 @@ def movie_stop_to_clock():
             note(f"clock after stop: {type(e).__name__}: {e}")
     threading.Thread(target=clock, daemon=True).start()
     return True, "stopped; showing the clock"
+
+
+def jf_subs():
+    """GET /jf/subs: the subtitle tracks of the film the TV's Jellyfin plays."""
+    if not jellyfin.configured():
+        return {"ok": False, "msg": "Jellyfin is not set up"}
+    try:
+        info = jellyfin.subtitles()
+    except Exception as e:
+        return {"ok": False, "msg": f"Jellyfin: {type(e).__name__}: {e}"[:160]}
+    if not info:
+        return {"ok": False, "msg": "nothing is playing in Jellyfin"}
+    return {"ok": True, **{k: info[k] for k in ("title", "tracks", "current")}}
+
+
+def jf_subs_set(index):
+    """POST /jf/subs/<index>: switch subtitles on the TV's Jellyfin (-1 = off), then read back what the TV reports."""
+    try:
+        info = jellyfin.subtitles()
+        if not info:
+            return False, "nothing is playing in Jellyfin"
+        if index != -1 and index not in [t["index"] for t in info["tracks"]]:
+            return False, "that film has no such subtitle track"
+        jellyfin.set_subtitle(info["session"], index)
+        for _ in range(6):
+            time.sleep(0.5)
+            now = jellyfin.subtitles()
+            if now and now["current"] == index:
+                return True, "subtitles off" if index == -1 else "subtitles on"
+        return True, "sent, unverified"
+    except Exception as e:
+        return False, f"Jellyfin: {type(e).__name__}: {e}"[:160]
 
 
 def np_action(action):
@@ -3390,6 +3440,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/np":
             LS["seen"] = time.time()
             self._json(200, {"ok": True, "np": np_read()})
+        elif path == "/jf/subs":
+            self._json(200, jf_subs())
         elif path.startswith("/jf/image/"):
             self.jf_image(path[len("/jf/image/"):])
         elif re.fullmatch(r"/jf/ph/\d{1,3}/[^/]{1,40}\.svg", path):
@@ -3587,6 +3639,8 @@ class Handler(BaseHTTPRequestHandler):
                 LS["seen"] = time.time()
                 ok, msg = np_action(parts[1])
                 ls_log(what="action " + parts[1], ok=ok, msg=str(msg)[:60], kind=NP.get("kind"))
+            elif len(parts) == 3 and parts[:2] == ["jf", "subs"] and re.fullmatch(r"-1|\d{1,3}", parts[2]):
+                ok, msg = jf_subs_set(int(parts[2]))
             elif len(parts) == 2 and parts[0] == "sleep" and parts[1].isdigit() and int(parts[1]) <= 600:
                 ok, msg = sleep_request(int(parts[1]))
             elif len(parts) == 2 and parts[0] == "adbreak" and parts[1].isdigit() and int(parts[1]) <= 900:
