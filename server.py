@@ -2133,7 +2133,9 @@ $('mvx').onclick=()=>post('/movie/stop').then(()=>{mvPoll();mvLoad()});
 $('mvpos').oninput=()=>{mvDrag=true};
 $('mvpos').onchange=()=>post('/movie/seek/'+$('mvpos').value).then(()=>{mvDrag=false;mvPoll()});
 setInterval(mvPoll,2500);setInterval(mvLoad,15000);mvLoad();mvPoll();
-/*SEARCH-JS*/</script></html>"""
+/*SEARCH-JS*/</script>
+<script>/* safety net: if the main script above failed to run (e.g. a syntax error), reload, at most once a minute */
+setTimeout(function(){if(typeof applyPick==='function')return;var t=+(sessionStorage.getItem('rescue')||0);if(Date.now()-t>60000){sessionStorage.setItem('rescue',Date.now());location.reload()}},6000)</script></html>"""
 
 
 SEARCH_HTML = """ <div class=line><input type=search id=ys placeholder="Search YouTube" enterkeyhint=search><button id=ysgo>Search</button></div>
