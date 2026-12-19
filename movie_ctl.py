@@ -206,6 +206,53 @@ def play(vid, sub="auto", start=None):
             CUR["busy"] = False
 
 
+def play_url(key, name, url, mime, srt=None, start=0):
+    """Play any http video the TV can read (e.g. a Jellyfin film the phone passes through), optionally with an .srt.
+    The TV must already be on. key names it for the resume list and status."""
+    with LOCK:
+        if CUR["id"] and CUR["id"] != key:
+            try:
+                _state, pos, dur = whole()
+                save_resume(CUR["id"], pos, dur)
+            except Exception:
+                pass
+        caption = (f'<sec:CaptionInfoEx sec:type="srt">{escape(srt)}</sec:CaptionInfoEx>'
+                   f'<sec:CaptionInfo sec:type="srt">{escape(srt)}</sec:CaptionInfo>') if srt else ""
+        didl = ('<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" '
+                'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:sec="http://www.sec.co.kr/">'
+                f'<item id="0" parentID="-1" restricted="1"><dc:title>{escape(name)}</dc:title>'
+                '<upnp:class>object.item.videoItem</upnp:class>'
+                f'<res protocolInfo="http-get:*:{mime}:DLNA.ORG_OP=01">{escape(url)}</res>{caption}</item></DIDL-Lite>')
+        CUR.update(busy=True, stopped=0)
+        try:
+            try:
+                soap("Stop")
+            except Exception:
+                pass
+            for attempt in range(8):
+                try:
+                    soap("SetAVTransportURI", f"<CurrentURI>{escape(url)}</CurrentURI><CurrentURIMetaData>{escape(didl)}</CurrentURIMetaData>")
+                    soap("Play", "<Speed>1</Speed>")
+                    break
+                except Exception:
+                    if attempt == 7:
+                        raise
+                    time.sleep(3)
+            CUR.update(id=key, name=name, sub="file" if srt else "off", next=None, queued=None, cancelled=False, left=None,
+                       partial=False, length=None, sub_pending=None, at=start)
+            for _ in range(40):
+                time.sleep(1)
+                state, pos, dur = position()
+                if state == "PLAYING" and dur:
+                    if start > 10:
+                        seek(start - 3)
+                    return True, (f"playing from {clock(int(start))}" if start > 10 else "playing") + (" with subtitles" if srt else "")
+            CUR["id"] = None
+            return False, "the TV did not start the video"
+        finally:
+            CUR["busy"] = False
+
+
 def cast(link):
     """Play a web link: the Mac turns it into something the TV takes. The TV must already be on."""
     with LOCK:

@@ -1583,7 +1583,9 @@ body.wide{max-width:none}body.wide #stat{max-width:calc(var(--n)*440px + (var(--
 <section class=blk data-sec=apps><div class=bh role=button tabindex=0 aria-expanded=true><span class=grip aria-label="Drag to move" title="Drag to move">⠿</span><span class=bt>Apps</span><span class=bs></span><span class=chev></span></div>
 <div class=bb>
 <div class="row c3 apps"><!--APPS-GRID--></div>
-<div id=jfsubrow class=row hidden><select id=jfsub aria-label="Jellyfin subtitles"></select></div>
+<div id=jfsubrow class=row hidden><select id=jfsub aria-label="Jellyfin subtitles"></select>
+<div class="row c2" style="margin-top:0"><button id=jfadd>Add subtitle file…</button><button id=jftv disabled>▶ TV player + file</button></div>
+<small id=jffileinfo style="color:var(--dim)"></small><input id=jffile type=file accept=".srt,.vtt" hidden></div>
 </div></section>
 
 <section class=blk data-sec=presets><div class=bh role=button tabindex=0 aria-expanded=true><span class=grip aria-label="Drag to move" title="Drag to move">⠿</span><span class=bt>Presets</span><span class=bs></span><span class=chev></span></div>
@@ -1597,6 +1599,11 @@ body.wide{max-width:none}body.wide #stat{max-width:calc(var(--n)*440px + (var(--
  <div class="row c2">
   <button class=off data-p="/preset/goodnight" data-n=goodnight><svg class=ic viewBox="0 0 24 24"><!--ic:bed--></svg>Goodnight<small></small></button>
   <button data-p="/preset/reset" data-n=reset><svg class=ic viewBox="0 0 24 24"><!--ic:refresh--></svg>Reset modes<small></small><span class=chip>Active</span></button>
+ </div>
+ <div class="row c3" aria-label="Sound mode">
+  <button data-p="/sound/standard">Standard<small>sound · Estándar</small></button>
+  <button data-p="/sound/adaptive">Adaptive<small>sound · Adaptable</small></button>
+  <button data-p="/sound/amplify">Amplify<small>sound · Amplificar</small></button>
  </div>
 </div>
 </div></section>
@@ -1816,22 +1823,31 @@ function show(j){
   if(j.ad_left)tm.push('Ad mute '+clockOf(j.ad_left));setSum('timers',tm.join(' · '));
   if(j.page_v&&j.page_v!==PAGE_V)newVersion();
   if(j.np&&lsOn())lsUpdate(j.np);
-  jfSubCheck(j.np);
+  jfSubCheck(j);
 }
 // Jellyfin subtitles: shown under the app grid while the TV's Jellyfin plays something
-let jfSubItem=null;
-function jfSubCheck(np){
-  const key=np&&np.kind==='jellyfin'?np.title:null;
-  if(!key){$('jfsubrow').hidden=true;jfSubItem=null;return}
-  if(key===jfSubItem)return;jfSubItem=key;jfSubLoad();
+let jfItem=null,jfAsked=0;
+function jfSubCheck(j){   // the TV doesn't always report Jellyfin as the app in front, so ask Jellyfin itself (every 30 s at most)
+  const maybe=j.power==='on'&&(!j.app_key||j.app_key==='jellyfin')&&!(j.np&&j.np.kind==='movie');
+  if(!maybe){$('jfsubrow').hidden=true;jfItem=null;return}
+  if(Date.now()-jfAsked<30000)return;jfAsked=Date.now();jfSubLoad();
 }
 function jfSubLoad(){
   fetch('/jf/subs').then(r=>r.json()).then(j=>{const sel=$('jfsub');sel.textContent='';
-    if(!j.ok){$('jfsubrow').hidden=true;return}
+    if(!j.ok){$('jfsubrow').hidden=true;jfItem=null;return}
     sel.add(new Option('Subtitles: off','-1'));
     j.tracks.forEach(t=>sel.add(new Option('Subtitles: '+t.label,String(t.index))));
-    sel.value=String(j.current);$('jfsubrow').hidden=false}).catch(()=>{});
+    sel.value=String(j.current);$('jfsubrow').hidden=false;jfItem=j.item;
+    $('jftv').disabled=!j.file;
+    $('jffileinfo').textContent=j.file?'Your file: '+j.file.name+' · '+j.file.cues+' lines. “TV player + file” moves the film to the TV’s own player with it, same spot.'
+      :'Jellyfin shows only subtitles stored on its server. Add a file here to watch with it in the TV’s own player.'}).catch(()=>{});
 }
+$('jfadd').onclick=()=>$('jffile').click();
+$('jffile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f||!jfItem)return;
+  if(f.size>3e6)return say('That file is too big for a subtitle file',true,2500);
+  say('Uploading '+f.name+'…');await post('/jf/srt/'+jfItem+'?name='+encodeURIComponent(f.name),f);jfSubLoad()};
+$('jftv').onclick=async()=>{if(!jfItem)return;const b=$('jftv');b.disabled=true;say('Moving the film to the TV player…');
+  await post('/jf/tvplay/'+jfItem);b.disabled=false};
 $('jfsub').onchange=e=>{const v=e.target.value;e.target.disabled=true;
   post('/jf/subs/'+v).finally(()=>{e.target.disabled=false;jfSubLoad()})};
 all('details[id]',d=>{d.open=localStorage.getItem(d.id)==='1';d.addEventListener('toggle',()=>localStorage.setItem(d.id,d.open?'1':'0'))});
@@ -2534,6 +2550,131 @@ def movie_stop_to_clock():
     return True, "stopped; showing the clock"
 
 
+# ---------- Jellyfin films in the TV's own player, with a subtitle file added from the page ----------
+JF_SUB_DIR = os.path.expanduser("~/tv/jfsubs")
+JF_MIME = {"mp4": "video/mp4", "m4v": "video/mp4", "mov": "video/quicktime", "mkv": "video/x-matroska"}
+JF_PLAY = {"item": None, "src": None, "ext": None, "reported": 0.0, "pos": 0}
+PHONE_BASE = QUEUE_URL.rsplit("/", 1)[0]
+
+
+def jf_srt_path(item_id):
+    return os.path.join(JF_SUB_DIR, item_id + ".srt")
+
+
+def jf_srt_meta(item_id):
+    try:
+        with open(os.path.join(JF_SUB_DIR, item_id + ".json")) as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def srt_from_upload(raw):
+    """Text of an uploaded .srt or .vtt as SRT, or None if it has no cues. Old files are often Latin-1."""
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp1252", "replace")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    if text.lstrip().startswith("WEBVTT"):          # VTT -> SRT: number the cues, commas in the times
+        out, n = [], 0
+        for block in re.split(r"\n\s*\n", text):
+            lines = [l for l in block.strip().split("\n") if l.strip()]
+            i = next((k for k, l in enumerate(lines) if "-->" in l), None)
+            if i is None:
+                continue
+            m = re.match(r"\s*((?:\d+:)?\d\d:\d\d[.,]\d{3})\s*-->\s*((?:\d+:)?\d\d:\d\d[.,]\d{3})", lines[i])
+            if not m:
+                continue
+            fix = lambda t: (t if t.count(":") == 2 else "00:" + t).replace(".", ",")
+            n += 1
+            out.append(f"{n}\n{fix(m[1])} --> {fix(m[2])}\n" + "\n".join(lines[i + 1:]))
+        text = "\n\n".join(out) + "\n"
+    cues = len(re.findall(r"\d\d:\d\d:\d\d,\d{3}\s*-->", text))
+    return (text, cues) if cues else (None, 0)
+
+
+def jf_srt_save(item_id, raw, name):
+    text, cues = srt_from_upload(raw)
+    if not text:
+        return False, "that file has no subtitle lines (it must be .srt or .vtt)"
+    os.makedirs(JF_SUB_DIR, exist_ok=True)
+    with open(jf_srt_path(item_id), "w", encoding="utf-8-sig") as f:
+        f.write(text)
+    with open(os.path.join(JF_SUB_DIR, item_id + ".json"), "w") as f:
+        json.dump({"name": name[:80], "cues": cues, "at": int(time.time())}, f)
+    return True, f"subtitle file added ({cues} lines)"
+
+
+def jf_film_check(src):
+    """(extension, None) if the TV's own player can take the file as it is, else (ext, reason)."""
+    ext = (src.get("Path") or "").rsplit(".", 1)[-1].lower()
+    if ext not in JF_MIME:
+        return ext, f"its .{ext or '?'} file type"
+    streams = src.get("MediaStreams") or []
+    v = next((x for x in streams if x.get("Type") == "Video"), None)
+    auds = [x for x in streams if x.get("Type") == "Audio"]
+    a = next((x for x in auds if x.get("IsDefault")), auds[0] if auds else None)
+    if v and v.get("Codec") == "h264" and (v.get("BitDepth") or 8) > 8:
+        return ext, "10-bit H.264 video"
+    if v and v.get("Codec") not in ("h264", "hevc", "av1", "vp9", "mpeg4"):
+        return ext, f"{v.get('Codec')} video"
+    if a and (a.get("Codec") in ("dts", "truehd") or a.get("Codec") == "flac" and ext != "mkv"):
+        return ext, f"{a.get('Codec').upper()} sound"
+    return ext, None
+
+
+def jf_tvplay(item_id):
+    """Move a Jellyfin film into the TV's own player (the phone passes the video through) with the added subtitle file."""
+    if not tv_is_on():
+        return False, "the TV is off"
+    sess = jellyfin.tv_session()
+    np = jellyfin.now_playing(sess)
+    it = jellyfin.api(f"/Users/{jellyfin.uid()}/Items/{item_id}", timeout=15)
+    srcs = it.get("MediaSources") or []
+    if not srcs:
+        return False, "Jellyfin has no file for that"
+    src = srcs[0]
+    ext, why = jf_film_check(src)
+    if why:
+        return False, f"the TV's player can't take this film ({why})"
+    if np and np["item"] == item_id:
+        start = np["pos"]
+        jellyfin.remote(sess["Id"], "Stop")      # Jellyfin keeps its place; the TV leaves its player
+        time.sleep(2)
+    else:
+        start = ((it.get("UserData") or {}).get("PlaybackPositionTicks") or 0) / jellyfin.TICKS
+    srt = f"{PHONE_BASE}/jf/srt/{item_id}.srt" if os.path.exists(jf_srt_path(item_id)) else None
+    JF_PLAY.update(item=item_id, src=src.get("Id") or item_id, ext=ext, reported=0.0, pos=start)
+    ok, msg = movie_ctl.play_url("jf-" + item_id, it.get("Name") or "Jellyfin", f"{PHONE_BASE}/jf/v/{item_id}.{ext}",
+                                 JF_MIME[ext], srt, start)
+    if ok:
+        jellyfin.report("start", item_id, start)
+    else:
+        JF_PLAY["item"] = None
+    return ok, msg
+
+
+def jf_tvplay_loop():
+    """Keep Jellyfin's resume point right while one of its films plays in the TV's player."""
+    while True:
+        time.sleep(10)
+        item = JF_PLAY["item"]
+        if not item:
+            continue
+        try:
+            if movie_ctl.CUR.get("id") == "jf-" + item:
+                JF_PLAY["pos"] = movie_ctl.CUR.get("at") or JF_PLAY["pos"]
+                if time.time() - JF_PLAY["reported"] > 30:
+                    jellyfin.report("progress", item, JF_PLAY["pos"])
+                    JF_PLAY["reported"] = time.time()
+            else:
+                jellyfin.report("stop", item, JF_PLAY["pos"])
+                JF_PLAY["item"] = None
+        except Exception as e:
+            note(f"jellyfin progress: {type(e).__name__}")
+
+
 def jf_subs():
     """GET /jf/subs: the subtitle tracks of the film the TV's Jellyfin plays."""
     if not jellyfin.configured():
@@ -2544,7 +2685,7 @@ def jf_subs():
         return {"ok": False, "msg": f"Jellyfin: {type(e).__name__}: {e}"[:160]}
     if not info:
         return {"ok": False, "msg": "nothing is playing in Jellyfin"}
-    return {"ok": True, **{k: info[k] for k in ("title", "tracks", "current")}}
+    return {"ok": True, **{k: info[k] for k in ("item", "title", "tracks", "current")}, "file": jf_srt_meta(info["item"])}
 
 
 def jf_subs_set(index):
@@ -3440,6 +3581,10 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/np":
             LS["seen"] = time.time()
             self._json(200, {"ok": True, "np": np_read()})
+        elif re.fullmatch(r"/jf/v/[0-9a-f]{32}\.(mp4|m4v|mov|mkv)", path):
+            self.jf_video(path[6:38], path.rsplit(".", 1)[1])
+        elif re.fullmatch(r"/jf/srt/[0-9a-f]{32}\.srt", path):
+            self.jf_srt(path[8:40])
         elif path == "/jf/subs":
             self._json(200, jf_subs())
         elif path.startswith("/jf/image/"):
@@ -3463,6 +3608,78 @@ class Handler(BaseHTTPRequestHandler):
             self.events()
         else:
             self._json(404, {"ok": False, "msg": "not found"})
+
+    def jf_srt(self, item_id):
+        try:
+            with open(jf_srt_path(item_id), "rb") as f:
+                body = f.read()
+        except OSError:
+            return self._json(404, {"ok": False, "msg": "no subtitle file"})
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-subrip; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def jf_video(self, item_id, ext):
+        """Pass a Jellyfin film through to the TV's player as it asks for it (ranges included); nothing is stored.
+        The Jellyfin login stays on the phone. The subtitle file rides along in Samsung's CaptionInfo.sec header."""
+        src = JF_PLAY["src"] if JF_PLAY["item"] == item_id else item_id
+        url = f"{jellyfin.CFG['url'].rstrip('/')}/Videos/{item_id}/stream.{ext}?static=true&MediaSourceId={src}"
+        r = None
+        for attempt in range(2):
+            hdr = {"X-Emby-Authorization": jellyfin._auth(jellyfin.CFG.get("token"))}
+            if self.headers.get("Range"):
+                hdr["Range"] = self.headers["Range"]
+            try:
+                r = urllib.request.urlopen(urllib.request.Request(url, headers=hdr), timeout=20)
+                break
+            except urllib.error.HTTPError as e:
+                if e.code == 401 and attempt == 0:
+                    jellyfin.login()
+                    continue
+                self.close_connection = True
+                return self._json(e.code, {"ok": False, "msg": f"Jellyfin answered {e.code}"})
+            except Exception as e:
+                self.close_connection = True
+                return self._json(502, {"ok": False, "msg": f"Jellyfin: {type(e).__name__}"})
+        with r:
+            self.send_response(r.status)
+            self.send_header("Content-Type", JF_MIME[ext])
+            for h in ("Content-Length", "Content-Range", "Last-Modified"):
+                if r.headers.get(h):
+                    self.send_header(h, r.headers[h])
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("transferMode.dlna.org", "Streaming")
+            self.send_header("contentFeatures.dlna.org", "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000")
+            if os.path.exists(jf_srt_path(item_id)):
+                self.send_header("CaptionInfo.sec", f"{PHONE_BASE}/jf/srt/{item_id}.srt")
+            if not r.headers.get("Content-Length"):
+                self.close_connection = True
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            try:
+                while True:
+                    chunk = r.read(262144)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            except (ConnectionError, TimeoutError, OSError):
+                self.close_connection = True      # the TV jumped elsewhere and dropped this request
+
+    def do_HEAD(self):
+        if self.refused():
+            return
+        path = self.path.split("?")[0]
+        if re.fullmatch(r"/jf/v/[0-9a-f]{32}\.(mp4|m4v|mov|mkv)", path):
+            return self.jf_video(path[6:38], path.rsplit(".", 1)[1])
+        if re.fullmatch(r"/jf/srt/[0-9a-f]{32}\.srt", path):
+            return self.jf_srt(path[8:40])
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def jf_list(self, path):
         q = urllib.parse.parse_qs(self.path.partition("?")[2])
@@ -3617,7 +3834,7 @@ class Handler(BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         # read the body now, whatever the route: an unread one would corrupt the next request on this connection
         size = int(self.headers.get("Content-Length") or 0)
-        if not 0 <= size <= 4000:
+        if not 0 <= size <= (3_000_000 if path.startswith("/jf/srt/") else 4000):
             self.close_connection = True
             return self._json(400, {"ok": False, "msg": "too large"})
         raw = self.rfile.read(size)
@@ -3639,6 +3856,11 @@ class Handler(BaseHTTPRequestHandler):
                 LS["seen"] = time.time()
                 ok, msg = np_action(parts[1])
                 ls_log(what="action " + parts[1], ok=ok, msg=str(msg)[:60], kind=NP.get("kind"))
+            elif len(parts) == 3 and parts[:2] == ["jf", "srt"] and re.fullmatch(r"[0-9a-f]{32}", parts[2]):
+                name = urllib.parse.parse_qs(query).get("name", ["subtitles"])[0]
+                ok, msg = jf_srt_save(parts[2], raw, name)
+            elif len(parts) == 3 and parts[:2] == ["jf", "tvplay"] and re.fullmatch(r"[0-9a-f]{32}", parts[2]):
+                ok, msg = jf_tvplay(parts[2])
             elif len(parts) == 3 and parts[:2] == ["jf", "subs"] and re.fullmatch(r"-1|\d{1,3}", parts[2]):
                 ok, msg = jf_subs_set(int(parts[2]))
             elif len(parts) == 2 and parts[0] == "sleep" and parts[1].isdigit() and int(parts[1]) <= 600:
@@ -3800,6 +4022,7 @@ if __name__ == "__main__":
     print(f"Remote on http://{BIND}:{PORT}  (TV {TV_IP})", flush=True)
     threading.Thread(target=monitor, daemon=True).start()
     threading.Thread(target=np_loop, daemon=True).start()
+    threading.Thread(target=jf_tvplay_loop, daemon=True).start()
     threading.Thread(target=make_silence, daemon=True).start()
     threading.Thread(target=publisher, daemon=True).start()
     threading.Thread(target=power_guard, daemon=True).start()

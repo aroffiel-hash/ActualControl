@@ -13,6 +13,7 @@ die() { echo "DEPLOY FAILED: $*" >&2; exit 1; }
 want() { shasum -a 256 "$1" | cut -c1-12; }
 server=$(want server.py); movie=$(want movie_ctl.py); jf=$(want jellyfin.py)
 python3 -m py_compile server.py movie_ctl.py jellyfin.py || die "does not compile"
+.venv/bin/python tools/page_js_check.py >/dev/null || die "the page script does not parse (run tools/page_js_check.py)"
 if ssh -p 8022 "${OPTS[@]}" "u0_a209@$WIFI" true 2>/dev/null; then
     PORT=8022 PHONE=u0_a209@$WIFI route=Wi-Fi
 else
@@ -51,4 +52,5 @@ done
 [ -n "$got" ] || die "no server with hash $server/$movie/$jf after 30 s: $(curl -s -m 3 "$URL/version" || true)"
 count=$(remote 'pgrep -f "^python server.py" | wc -l' | tr -d ' ')
 [ "$count" = 1 ] || die "$count server processes running, expected exactly 1"
+.venv/bin/python tools/page_js_check.py "$URL/" >/dev/null || die "the live page script does not parse"
 echo "deployed: server $server movie_ctl $movie jellyfin $jf, one process, restarted $started"
