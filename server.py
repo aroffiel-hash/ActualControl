@@ -1733,7 +1733,7 @@ async function send(url,quiet){
       return j;}catch(e){say('Server offline',true);offline()}
   finally{if(slow)busy=false}
 }
-const changesSound=b=>b.dataset.p.startsWith('/sound/')||b.dataset.snd==='1';   // set from each preset's dry run
+const changesSound=b=>(b.dataset.p||'').startsWith('/sound/')||b.dataset.snd==='1';   // app tiles have no data-p   // set from each preset's dry run
 all('button[data-p],button[data-k],button[data-a]',b=>{
   const url=b.dataset.p||(b.dataset.k?'/key/'+b.dataset.k:'/app/'+b.dataset.a);
   if(!b.dataset.k){  // presets, apps, power...: act on tap release, never on the start of a scroll
@@ -2027,9 +2027,12 @@ function mvSubs(){
   else $('mvtitle').hidden=mvList.length>1;
 }
 let mvOpen=false,mvOk=true;
-const applyPick=()=>{$('mvpick').hidden=!mvOk||!(playing||mvOpen);$('mvmore').hidden=!mvOk||playing||!mvList.length;
-  $('mvmore').textContent=mvOpen?'Hide the list':'Choose another movie'};
-$('mvmore').onclick=()=>{mvOpen=!mvOpen;applyPick()};
+const applyPick=()=>{$('mvpick').hidden=!mvOk||!(playing||mvOpen);$('mvmore').hidden=!mvOk||!mvList.length;
+  $('mvmore').textContent=mvOpen?'Hide the list':playing?'Change movie':'Choose another movie';
+  if(playing&&mvOpen){const same=$('mvf').value===mvSt.id;$('mvplay').disabled=same;$('mvzero').hidden=same;
+    $('mvplay').textContent=same?'Playing now':'\u25B6 Play instead'}
+  else{$('mvzero').hidden=false;if(/Playing now|instead/.test($('mvplay').textContent))mvSubs()}};
+$('mvmore').onclick=()=>{mvOpen=!mvOpen;if(mvOpen&&playing)mvSubs();applyPick();$('mvhead').hidden=$('mvstart').hidden=playing&&!mvOpen};
 function mvShare(ok,msg){
   mvOk=ok;applyPick();
   $('mvmsg').textContent=ok?msg:'Mac not sharing. Is it awake? Run Restart Movie Sharing on it.';
@@ -2071,7 +2074,7 @@ async function mvLoad(){
 }
 async function mvPoll(){
   try{const j=await (await fetch('/movie/status')).json();mvSt=j;playing=!!j.playing;
-    $('mvnow').hidden=!playing;$('mvcont').hidden=playing||!mvOk;applyPick();$('mvnext').hidden=!(playing&&j.next);$('mvsubline').hidden=!(playing&&j.sub_pending);$('mvsubgo').hidden=!j.sub_ready;$('mvsubtext').textContent=j.sub_ready?'':'Subtitles after conversion'+(j.convert_pct?' ('+j.convert_pct+'%)':'');$('mvhead').hidden=$('mvstart').hidden=playing;$('movrow').hidden=!playing;$('navrow').hidden=playing;$('keys').classList.toggle('one',!playing);
+    $('mvnow').hidden=!playing;$('mvcont').hidden=playing||!mvOk;applyPick();$('mvnext').hidden=!(playing&&j.next);$('mvsubline').hidden=!(playing&&j.sub_pending);$('mvsubgo').hidden=!j.sub_ready;$('mvsubtext').textContent=j.sub_ready?'':'Subtitles after conversion'+(j.convert_pct?' ('+j.convert_pct+'%)':'');$('mvhead').hidden=$('mvstart').hidden=playing&&!mvOpen;$('movrow').hidden=!playing;$('navrow').hidden=playing;$('keys').classList.toggle('one',!playing);
     if(!playing){$('mvs').parentNode.hidden=false;setSum('movies',mvOk?'Nothing playing':'Mac not sharing');return}
     if(j.next)$('mvnexttext').textContent='Next: '+j.next.label+' in '+j.next.in+' s';
     const left=Math.max(0,j.dur-j.pos),end=new Date(Date.now()+left*1000);
@@ -2083,11 +2086,11 @@ async function mvPoll(){
     $('mvpp').textContent=j.state==='PAUSED_PLAYBACK'?'Play':'Pause';
   }catch(e){}
 }
-const mvGo=restart=>{const id=$('mvf').value;if(!id)return;say('starting…',false,8000);
-  post('/movie/play',JSON.stringify({id,sub:$('mvs').value,restart})).then(mvPoll)};
+const mvGo=restart=>{const id=$('mvf').value;if(!id)return;say(playing?'switching…':'starting…',false,8000);mvOpen=false;
+  post('/movie/play',JSON.stringify({id,sub:$('mvs').value,restart})).then(()=>{mvPoll();mvLoad()})};
 $('mvplay').onclick=()=>mvGo(false);$('mvzero').onclick=()=>mvGo(true);
 $('mvsubgo').onclick=()=>{say('adding subtitles…',false,8000);post('/movie/sub/'+mvSt.sub_ready).then(mvPoll)};
-$('mvf').onchange=mvSubs;$('mvnextno').onclick=()=>post('/movie/nextcancel').then(mvPoll);
+$('mvf').onchange=()=>{mvSubs();applyPick()};$('mvnextno').onclick=()=>post('/movie/nextcancel').then(mvPoll);
 $('mvs').onchange=()=>{const v=$('mvs').value;
   if(mvSt.playing&&mvSt.id===$('mvf').value&&v!=='auto'){say('changing subtitles…',false,8000);post('/movie/sub/'+v).then(mvPoll)}};
 $('mvb').onclick=()=>post('/movie/skip/-30').then(mvPoll);$('mvfw').onclick=()=>post('/movie/skip/30').then(mvPoll);
@@ -2494,6 +2497,25 @@ def np_loop():
         time.sleep(2 if NP.get("kind") in ("music", "movie") else 4)
 
 
+def movie_stop_to_clock():
+    """Stop the Mac movie (its place is saved) and bring our TV app to the front on its clock (no scene)."""
+    ok, msg = movie_ctl.control("stop")
+    if not ok:
+        return ok, msg
+
+    def clock():
+        try:
+            time.sleep(1.5)                 # let the TV's player close first
+            TVAPP.update(scene="", scene_since=None, prev_app=None)
+            if TVAPP["clients"]:
+                tvapp_send({"scene": None})
+            tv.app(BASE_APP)
+        except Exception as e:
+            note(f"clock after stop: {type(e).__name__}: {e}")
+    threading.Thread(target=clock, daemon=True).start()
+    return True, "stopped; showing the clock"
+
+
 def np_action(action):
     """The lock-screen buttons and the Shortcuts: play/pause, next, previous, +-15 s, stop, on whatever plays."""
     np = np_read()
@@ -2510,7 +2532,7 @@ def np_action(action):
         if action in ("fwd", "back"):
             return movie_ctl.control("skip", "15" if action == "fwd" else "-15")
         if action == "stop":
-            return movie_ctl.control("stop")
+            return movie_stop_to_clock()
         return False, "a movie has no next or previous"
     if kind == "jellyfin":
         cmd = {"playpause": "PlayPause", "play": "Unpause", "pause": "Pause", "next": "NextTrack", "prev": "PreviousTrack", "stop": "Stop"}.get(action)
@@ -3636,7 +3658,9 @@ class Handler(BaseHTTPRequestHandler):
                     ok, msg = True, "ok"
                 else:
                     ok, msg = play_movie(json.loads(body))
-            elif parts[0] == "movie" and len(parts) == 2 and parts[1] in ("pause", "resume", "stop", "nextcancel"):
+            elif parts == ["movie", "stop"]:
+                ok, msg = movie_stop_to_clock()
+            elif parts[0] == "movie" and len(parts) == 2 and parts[1] in ("pause", "resume", "nextcancel"):
                 ok, msg = movie_ctl.control(parts[1])
             elif parts[0] == "movie" and len(parts) == 3 and (
                     (parts[1] in ("seek", "skip") and re.fullmatch(r"-?\d{1,6}", parts[2]))

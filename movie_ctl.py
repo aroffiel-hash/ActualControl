@@ -165,6 +165,12 @@ def play(vid, sub="auto", start=None):
         if not info["ok"]:
             return False, info.get("msg", "the Mac could not open that video")
         start = RESUME.get(vid, 0) if start is None else start
+        if CUR["id"] and CUR["id"] != vid:      # switching films: keep the place in the one that was playing
+            try:
+                _state, pos, dur = whole()
+                save_resume(CUR["id"], pos, dur)
+            except Exception:
+                pass
         CUR.update(busy=True, stopped=0)
         try:
             url, didl = media(info)
