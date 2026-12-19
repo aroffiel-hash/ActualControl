@@ -15,14 +15,14 @@
 | 11 | Samsung Promotion | id unknown | ? | no |
 | 12 | MUBI | id unknown | ? | no |
 | 13 | Tubi | 3201504001965 | 2.0.31 | yes |
-| 14 | ViX | id unknown | ? | no |
+| 14 | ViX | 3202009021815 | found by id search 2026-12-18 | tile added, launch not yet tested |
 | 15 | Spotify | 3201606009684 | 2.1.71 | yes |
 | 16 | Xbox | 3202203026799 | 4.55.962 | yes |
 | 17 | Security Center | 3202009021877 | 1.1.14 | yes |
 | 18 | e-Manual | id unknown | ? | no |
 | 19 | HBO Max (second tile) | 3202301029760 | 22.1.0 | yes |
 | 20 | STAR+ | id unknown | ? | no |
-| 21 | Weverse | id unknown | ? | no |
+| 21 | Weverse | 3202012022420 | found by id search 2026-12-18 | no tile |
 
 Home bar, left to right: Config., Origen, Buscar, Apps, Inicio, ad tile, Samsung TV Plus, TV en vivo (Aire), MUBI, Spotify, HBO Max, Prime Video, Disney+, Netflix, YouTube, Tubi, ViX, Claro video, Pluto TV, Apple TV.
 
@@ -35,3 +35,7 @@ app grid (2026-12-16).
 the value expected for each month 2014-2025, 105,670 ids, 37 min). Found Claro video 3201605009454, plus Ad Player,
 HBO Max 3201601007230, Samsung Promotion, Apple AirPlay, Xbox 3202203026799 and system services. MUBI and ViX were not
 in that window; a ±1500 search over 2017-2025 is the next step.
+Second pass (±1500 around the expected counter, 2017-2025, 237,708 ids, 74 min): ViX 3202009021815, Weverse
+3202012022420, Samsung TV Plus 3202006020992, Star+ 3202107024432, Gallery 3201710015037, Browser 3202010022079 and
+system services. MUBI was not found in either pass: its id may lie outside these windows (before 2017, or a counter
+far from the trend).

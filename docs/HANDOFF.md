@@ -80,7 +80,7 @@ Full list: docs/decisions.md.
 - TV auto power-off Off; the app's idle-off replaces it: 4 h with an app open, 90 min on Home, 60 min on a paused
   movie, with a volume-dip warning first.
 - YouTube profile pick on launch: LEFT x3, OK.
-- MUBI, ViX, Claro left out (no launchable app id).
+- Claro video (3201605009454) and ViX (3202009021815) found by a read-only id search on 2026-12-18 and added; MUBI still has no id.
 - Firmware auto-update left to the owner.
 - Phone moved to a wall charger; deploys over Wi-Fi.
 - Gallery rejected as the switch-to app (it asks for a PIN); our own app took its place.
