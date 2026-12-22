@@ -45,6 +45,8 @@ Everything stays on the LAN: TV 192.168.1.84, phone 192.168.1.81, Mac 192.168.1.
 13. No photos with account names in the repo. 14. Stop only processes you started.
 15. Git: everything on main, no branches; commit after each completed step; end every session (and at least daily)
     with the devlog entry, `git push`, `git status` clean and `git diff origin/main` empty. Owner: `tools/sync.sh`.
+16. Fire TV: never send BACK or HOME while VLC is playing or paused on a film unless the owner asks (a BACK closed
+    VLC mid-film on 2026-12-21). Seek with MEDIA_REWIND / FAST_FORWARD; stop with fire_play's q.
 Full list: docs/decisions.md.
 
 ## 4. TV capabilities (evidence in docs/reports and docs/photos)
@@ -110,6 +112,7 @@ Full list: docs/decisions.md.
 | Jellyfin music in Music mode | done: Jellyfin tab on the page (search, artists, albums, playlists, recent, favorites), queue kind jf, cover overlay small + large, play reports, all visualizers; first segment 0.6-3.5 s | tv_round_10, photos/jellyfin/r10_* |
 | Screen section (remote) | done: ambient row + music card, tiles from config.json "screen", ids from tv-app/scenes/manifest.json | tv_round_6, photos/screen |
 | Page layout (UI pass 3) | done: Remote first, foldable sections with live summaries, Arrange mode (phone: drag order; wide: Column / Spread / Grid), saved per browser; page reloads itself after a deploy | devlog 2026-12-18, photos/screen/ui3_* |
+| Fire Stick (away) | done: ADRIAN's Fire TV (AFTKA) at 192.168.2.100 on the Tenda Wi-Fi, adb debugging allowed for this Mac, VLC 3.7.1 installed; tools/fire_play.py verified (MKV stream on :8768, .srt copied to VLC's folder, keyboard transport, resume). Toshiba/Hisense Android TV at 192.168.1.75 found and parked unpaired | devlog 2026-12-21 |
 | iPhone lock-screen controls + Shortcuts (round 11) | built and checked against the live server (all 7 buttons on Music mode, WebKit Media Session); 4 new shortcuts, every shortcut has its own icon; real-iPhone test and background survival time pending the owner | tv_round_11, docs/iphone.md |
 
 ## 7. Backlog (priority order)

@@ -29,3 +29,6 @@
     at least once a day in a long one): write the devlog entry, `git push`, and confirm `git status` is clean and
     `git diff origin/main` is empty before saying "done". `tools/sync.sh` does commit + push + check by hand anytime.
     Why: one owner, one line of history, and GitHub always holds the latest work.
+16. **Fire TV: never send BACK or HOME while VLC is playing (or paused on a film) unless the owner asks.** Seek
+    with MEDIA_REWIND / MEDIA_FAST_FORWARD; stop through fire_play's q (or with the owner's OK). Why: on
+    2026-12-21 a BACK sent while testing closed VLC mid-film, and HOME would do the same.
