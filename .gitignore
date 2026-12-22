@@ -44,3 +44,7 @@ docs/photos/*
 !docs/photos/screen/
 !docs/photos/jellyfin/
 docs/photos/_raw/
+
+# Android TV pairing (private key and certificate for the Toshiba/Hisense TV)
+atv_cert.pem
+atv_key.pem
